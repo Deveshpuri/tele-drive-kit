@@ -6,13 +6,23 @@ Use your own Telegram account as a drive (`T:`) on a Windows PC, with a small pr
 
 The drive itself is [Tele2Drive](https://github.com/dimzfrantic/Tele2Drive), a free app made by other people. This kit is a setup guide plus a few add-ons for it. It is not affiliated with Telegram or Tele2Drive.
 
-## What you get
+## Features
 
+**From Tele2Drive**
 - A drive `T:` in File Explorer. Files you put there are stored in your Telegram.
-- Each top folder becomes a private channel that only you are in. Inner folders share it.
+- Each top folder becomes a private channel that only you are in.
 - Big files are split into parts and play as one file on the PC.
-- A progress bar in the bottom-right corner.
-- **Send to → Telegram drive (auto-retry)**: keeps trying until the file is really sent.
+- The drive starts with Windows.
+
+**Added by this kit**
+- **Whole-folder upload with auto-retry:** right-click a folder → **Send to → Telegram drive (auto-retry)**. Inner folders are kept on `T:` and go into the same channel. Each file is checked against the drive's file list, and sent again if it did not arrive.
+- **Survives lost internet or a dead laptop:** the queue is saved, and sending carries on when you are back and signed in. A cut-off file starts again from 0%.
+- **Does not overwrite:** a different file with the same name gets a number added.
+- **Progress bar:** overall percent, size, speed and files done.
+- **Click for the list:** every file with its folder, so you can see which channel it goes to.
+- **Starts with Windows:** the bar and the retry queue.
+
+This is one-way sending, not two-way sync: deleting or changing a file on your PC does not change what is already on Telegram.
 
 ## Read first
 
