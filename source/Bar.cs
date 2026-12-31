@@ -1,0 +1,444 @@
+// Small corner bar that shows Tele2Drive uploads and downloads.
+// One main bar for everything that is moving; click it to open or close the file list.
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.Text;
+using System.Threading;
+using System.Web.Script.Serialization;
+using System.Windows.Forms;
+
+class Item
+{
+    public string Key, Name, Folder, State; // wait, send, read, done, failed, stopped
+    public bool Download;
+    public long Done, Total;
+    public DateTime LastSeen;
+    public Dictionary<string, long> Parts = new Dictionary<string, long>();
+    public bool Active { get { return State == "wait" || State == "send" || State == "read"; } }
+}
+
+class View
+{
+    public string Title = "", Folder = "", Detail = "";
+    public double Fraction; // -1 = unknown, show a moving bar
+    public Color Color;
+    public List<Item> Items = new List<Item>();
+    public bool Expanded;
+    public int Scroll, Step;
+}
+
+class BarForm : Form
+{
+    public const int Head = 76, Row = 44, More = 20, BarWidth = 340, MaxRows = 7;
+    public static readonly Color Blue = Color.FromArgb(56, 161, 235), Green = Color.FromArgb(74, 214, 130), Red = Color.FromArgb(232, 90, 90);
+    public View Data = new View();
+
+    public BarForm()
+    {
+        Text = "Tele2DriveBar";
+        FormBorderStyle = FormBorderStyle.None;
+        ShowInTaskbar = false;
+        StartPosition = FormStartPosition.Manual;
+        TopMost = true;
+        DoubleBuffered = true;
+        Cursor = Cursors.Hand;
+        BackColor = Color.FromArgb(24, 33, 44);
+    }
+
+    protected override bool ShowWithoutActivation { get { return true; } }
+
+    protected override CreateParams CreateParams
+    {
+        get
+        {
+            CreateParams p = base.CreateParams;
+            p.ExStyle |= 0x08000000 | 0x80 | 0x8; // never take focus, no alt-tab entry, on top
+            return p;
+        }
+    }
+
+    public int Shown { get { return Data.Expanded ? Math.Min(MaxRows, Data.Items.Count) : 0; } }
+
+    public int WantedHeight
+    {
+        get { return Head + Shown * Row + (Data.Expanded && Data.Items.Count > MaxRows ? More : 0); }
+    }
+
+    public void Place()
+    {
+        Rectangle area = Screen.PrimaryScreen.WorkingArea;
+        int h = WantedHeight;
+        SetBounds(area.Right - BarWidth - 12, area.Bottom - h - 12, BarWidth, h);
+        Invalidate();
+    }
+
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        if (e.Button != MouseButtons.Left) return;
+        Data.Expanded = !Data.Expanded;
+        Data.Scroll = 0;
+        Place();
+    }
+
+    protected override void OnMouseWheel(MouseEventArgs e)
+    {
+        int max = Math.Max(0, Data.Items.Count - MaxRows);
+        Data.Scroll = Math.Max(0, Math.Min(max, Data.Scroll - Math.Sign(e.Delta)));
+        Invalidate();
+    }
+
+    static void Write(Graphics g, string text, Font font, Color color, int x, int y, int width, bool right)
+    {
+        TextFormatFlags flags = TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix;
+        if (right) flags |= TextFormatFlags.Right;
+        TextRenderer.DrawText(g, text, font, new Rectangle(x, y, width, 18), color, flags);
+    }
+
+    void Progress(Graphics g, int y, int height, double fraction, Color color)
+    {
+        Rectangle bar = new Rectangle(12, y, BarWidth - 24, height);
+        using (SolidBrush track = new SolidBrush(Color.FromArgb(52, 66, 82))) g.FillRectangle(track, bar);
+        using (SolidBrush fill = new SolidBrush(color))
+        {
+            if (fraction >= 0) g.FillRectangle(fill, bar.X, bar.Y, (int)(bar.Width * Math.Min(1.0, fraction)), bar.Height);
+            else g.FillRectangle(fill, bar.X + (Data.Step * 14) % (bar.Width - 60), bar.Y, 60, bar.Height);
+        }
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        Graphics g = e.Graphics;
+        Color grey = Color.FromArgb(170, 185, 200), link = Color.FromArgb(120, 190, 245);
+        using (Font bold = new Font("Segoe UI", 9f, FontStyle.Bold))
+        using (Font small = new Font("Segoe UI", 8.25f))
+        {
+            // the list sits above, the main bar stays at the bottom where it was
+            int top = 0;
+            if (Data.Expanded)
+            {
+                if (Data.Items.Count > MaxRows)
+                {
+                    Write(g, "Scroll to see all " + Data.Items.Count + " files", small, grey, 10, 2, BarWidth - 20, false);
+                    top = More;
+                }
+                for (int i = 0; i < Shown; i++)
+                {
+                    Item t = Data.Items[Math.Min(Data.Items.Count - 1, Data.Scroll + i)];
+                    int y = top + i * Row;
+                    double f = t.State == "done" ? 1 : t.Download ? -1 : t.Total > 0 ? t.Done / (double)t.Total : -1;
+                    if (t.State == "wait" || t.State == "stopped" || t.State == "failed") f = 0;
+                    string status = t.State == "done" ? "✓" : t.State == "failed" ? "✕ failed" : t.State == "stopped" ? "stopped"
+                        : t.State == "wait" ? "waiting" : t.Download ? "⬇" : f >= 0 ? (int)(f * 100) + "%" : "⬆";
+                    Color c = t.State == "done" ? Green : t.State == "failed" ? Red : Blue;
+                    Write(g, t.Name, small, Color.White, 10, y + 4, BarWidth - 90, false);
+                    Write(g, status, small, c, BarWidth - 80, y + 4, 70, true);
+                    Write(g, (t.Download ? "From: " : "To: ") + t.Folder, small, link, 10, y + 20, BarWidth - 20, false);
+                    Progress(g, y + 38, 3, f, c);
+                }
+                int line = WantedHeight - Head;
+                using (Pen pen = new Pen(Color.FromArgb(70, 90, 110))) g.DrawLine(pen, 0, line, BarWidth, line);
+            }
+            int h = WantedHeight - Head;
+            Write(g, Data.Title, bold, Color.White, 10, h + 6, BarWidth - 44, false);
+            Write(g, Data.Expanded ? "▼" : "▲", small, grey, BarWidth - 32, h + 6, 22, true);
+            Write(g, Data.Folder, small, link, 10, h + 25, BarWidth - 20, false);
+            Progress(g, h + 46, 7, Data.Fraction, Data.Color);
+            Write(g, Data.Detail, small, grey, 10, h + 56, BarWidth - 20, false);
+        }
+    }
+}
+
+class App : ApplicationContext
+{
+    readonly string data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), @"tele2drive-public\dados");
+    readonly BarForm form = new BarForm();
+    readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer();
+    readonly NotifyIcon tray = new NotifyIcon();
+    readonly JavaScriptSerializer json = new JavaScriptSerializer();
+    readonly List<Item> batch = new List<Item>();
+    readonly Queue<KeyValuePair<DateTime, long>> samples = new Queue<KeyValuePair<DateTime, long>>();
+    readonly Uploader uploader = new Uploader();
+    object[] entries = new object[0];
+    DateTime idleSince;
+    long logPos = -1;
+    int ticks;
+    bool running;
+
+    public App()
+    {
+        ContextMenu menu = new ContextMenu();
+        menu.MenuItems.Add("Stop retrying (empty the queue)", delegate { uploader.Clear(); });
+        menu.MenuItems.Add("Close progress bar", delegate { tray.Visible = false; Application.Exit(); });
+        uploader.Start();
+        tray.Icon = SystemIcons.Information;
+        tray.Text = "Tele2Drive progress bar";
+        tray.ContextMenu = menu;
+        tray.Visible = true;
+        timer.Interval = 600;
+        timer.Tick += delegate { try { Tick(); } catch (IOException) { } };
+        timer.Start();
+    }
+
+    static string Size(long b)
+    {
+        if (b >= 1L << 30) return (b / (double)(1L << 30)).ToString("0.00") + " GB";
+        return (b / (double)(1L << 20)).ToString("0.0") + " MB";
+    }
+
+    static string Count(int n, string word) { return n + " " + word + (n == 1 ? "" : "s"); }
+
+    Item Find(bool download, string folder, string name)
+    {
+        string key = (download ? "d:" : "u:") + folder + "/" + name;
+        Item t = batch.Find(delegate(Item x) { return x.Key == key; });
+        if (t == null)
+        {
+            t = new Item();
+            t.Key = key; t.Name = name; t.Folder = folder; t.Download = download;
+            batch.Add(t);
+        }
+        return t;
+    }
+
+    // The app's own log says when an upload really reached Telegram.
+    void ReadLog()
+    {
+        string path = Path.Combine(data, "registro.log");
+        if (!File.Exists(path)) return;
+        using (FileStream f = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+        {
+            if (logPos < 0) { logPos = f.Length; return; }
+            if (f.Length < logPos) logPos = 0;
+            if (f.Length == logPos) return;
+            f.Position = logPos;
+            byte[] buf = new byte[Math.Min(f.Length - logPos, 65536)];
+            int n = f.Read(buf, 0, buf.Length);
+            int end = Array.LastIndexOf(buf, (byte)'\n', n - 1);
+            if (end < 0) return;
+            logPos += end + 1;
+            foreach (string line in Encoding.UTF8.GetString(buf, 0, end).Split('\n'))
+            {
+                const string key = "Sent to Telegram: ";
+                int i = line.IndexOf(key);
+                if (i < 0) continue;
+                string rest = line.Substring(i + key.Length).Trim();
+                int p = rest.LastIndexOf(" (");
+                string file = p > 0 ? rest.Substring(0, p) : rest;
+                int slash = file.LastIndexOf('/');
+                Item t = Find(false, slash > 0 ? file.Substring(0, slash).Trim('/') : "Tele2Drive", file.Substring(slash + 1));
+                if (t.Total == 0 && p > 0)
+                {
+                    double mb;
+                    string num = rest.Substring(p + 2).Split(' ')[0];
+                    if (double.TryParse(num, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out mb))
+                        t.Total = (long)(mb * (1 << 20));
+                }
+                t.Done = t.Total;
+                t.State = "done";
+            }
+        }
+    }
+
+    void ReadTransfers()
+    {
+        if (ticks % 5 == 1)
+        {
+            Process[] found = Process.GetProcessesByName("Tele2Drive Public");
+            running = found.Length > 0;
+            foreach (Process p in found) p.Dispose();
+        }
+        if (!running) { entries = new object[0]; return; }
+        string path = Path.Combine(data, "transfers.json");
+        if (!File.Exists(path)) return;
+        using (FileStream f = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+        using (StreamReader s = new StreamReader(f, Encoding.UTF8))
+        {
+            // a half-written file is ignored; the previous list stays until the next tick
+            try
+            {
+                object[] parsed = json.DeserializeObject(s.ReadToEnd()) as object[];
+                if (parsed != null) entries = parsed;
+            }
+            catch (ArgumentException) { }
+            catch (InvalidOperationException) { }
+        }
+    }
+
+    void Update(DateTime now)
+    {
+        foreach (object o in entries)
+        {
+            IDictionary<string, object> e = (IDictionary<string, object>)o;
+            string id = Convert.ToString(e["id"]), type = Convert.ToString(e["type"]), name = Convert.ToString(e["name"]);
+            string folder = e.ContainsKey("folder") ? Convert.ToString(e["folder"]) : "";
+            long done = Convert.ToInt64(e["done"] ?? 0), total = Convert.ToInt64(e["total"] ?? 0);
+            if (type == "falhou")
+            {
+                Item bad = batch.Find(delegate(Item x) { return !x.Download && x.Name == name && x.State != "done"; });
+                if (bad != null) bad.State = "failed";
+                continue;
+            }
+            Item t = Find(type == "baixando", folder, name);
+            t.LastSeen = now;
+            if (type == "baixando")
+            {
+                // one video is read in many pieces, so add them up
+                long before;
+                t.Parts.TryGetValue(id, out before);
+                t.Done += Math.Max(0, done - before);
+                t.Parts[id] = done;
+                t.State = "read";
+            }
+            else
+            {
+                t.Done = done;
+                t.Total = total;
+                t.State = id.StartsWith("rc:") ? "wait" : "send";
+            }
+        }
+        foreach (Item t in batch)
+        {
+            if (!t.Active) continue;
+            double quiet = (now - t.LastSeen).TotalSeconds;
+            if (t.Download && quiet > 5) t.State = "done";
+            else if (!t.Download && quiet > 4) t.State = "stopped"; // gone, and the log never said "Sent"
+        }
+    }
+
+    void Describe(View v, DateTime now)
+    {
+        List<Item> active = batch.FindAll(delegate(Item x) { return x.Active; });
+        int ups = 0, downs = 0, finished = 0, failed = 0;
+        long done = 0, total = 0, moved = 0;
+        Dictionary<string, bool> folders = new Dictionary<string, bool>();
+        foreach (Item t in batch)
+        {
+            folders[t.Folder] = true;
+            if (t.Download) downs++; else ups++;
+            if (t.State == "done") finished++;
+            if (t.State == "failed") failed++;
+            moved += t.Done;
+            if (!t.Download && t.State != "failed" && t.State != "stopped") { done += t.Done; total += t.Total; }
+        }
+
+        samples.Enqueue(new KeyValuePair<DateTime, long>(now, moved));
+        while (samples.Count > 2 && (now - samples.Peek().Key).TotalSeconds > 8) samples.Dequeue();
+        double secs = (now - samples.Peek().Key).TotalSeconds;
+        long speed = secs > 2 ? (long)Math.Max(0, (moved - samples.Peek().Value) / secs) : 0;
+
+        string verb = ups > 0 && downs > 0 ? "Sending and downloading" : downs > 0 ? "Downloading" : "Sending";
+        string what = batch.Count == 1 ? batch[0].Name : Count(batch.Count, "file");
+        List<string> names = new List<string>(folders.Keys);
+        v.Folder = (ups > 0 ? "To: " : "From: ") + (names.Count == 1 ? names[0] : Count(names.Count, "folder"));
+        v.Items = batch;
+
+        if (active.Count > 0)
+        {
+            v.Title = (downs > 0 && ups == 0 ? "⬇ " : "⬆ ") + verb + "  " + what;
+            v.Color = BarForm.Blue;
+            v.Fraction = ups > 0 && total > 0 ? done / (double)total : -1;
+            v.Detail = ups > 0 && total > 0 ? (int)(v.Fraction * 100) + "%   " + Size(done) + " of " + Size(total) : Size(moved);
+            if (batch.Count > 1) v.Detail += "   " + finished + "/" + batch.Count + " done";
+            if (speed > 0) v.Detail += "   " + Size(speed) + "/s";
+        }
+        else
+        {
+            bool clean = finished == batch.Count;
+            v.Title = clean ? "✓ " + (downs > 0 && ups == 0 ? "Downloaded " : "Sent ") + what
+                : failed > 0 ? "✕ " + Count(failed, "file") + " failed" : "Stopped";
+            v.Color = clean ? BarForm.Green : BarForm.Red;
+            v.Fraction = 1;
+            v.Detail = Count(finished, "file") + " of " + batch.Count + " done   " + Size(moved);
+        }
+    }
+
+    void Tick()
+    {
+        ticks++;
+        DateTime now = DateTime.Now;
+        ReadTransfers();
+        Update(now);
+        ReadLog();
+
+        int queued = uploader.Count;
+        bool active = batch.Exists(delegate(Item x) { return x.Active; });
+        if (batch.Count == 0 && queued == 0) { if (form.Visible) form.Hide(); return; }
+        if (active || queued > 0) idleSince = now;
+        else if (idleSince == DateTime.MinValue) idleSince = now;
+
+        // finished: hide after a while, unless the list is open
+        if ((now - idleSince).TotalSeconds > 8 && !form.Data.Expanded)
+        {
+            batch.Clear();
+            samples.Clear();
+            idleSince = DateTime.MinValue;
+            form.Hide();
+            return;
+        }
+        if (!active && queued > 0)
+        {
+            // nothing is moving right now, but files are still waiting to be sent
+            View v = form.Data;
+            v.Items = batch;
+            v.Title = "… " + Count(queued, "file") + " waiting to send";
+            v.Folder = "To: " + uploader.NextFolder;
+            v.Detail = uploader.Status;
+            v.Fraction = 0;
+            v.Color = BarForm.Blue;
+        }
+        else
+        {
+            Describe(form.Data, now);
+            if (queued > 1) form.Data.Detail += "   " + (queued - 1) + " queued";
+        }
+        form.Data.Step = ticks;
+        form.Place();
+        if (!form.Visible) form.Show();
+    }
+
+    // "--send <files>" (from the right-click menu) asks for a folder; "--add <folder> <files>" does not.
+    static void Queue(string[] args)
+    {
+        if (args.Length >= 3 && args[0] == "--add")
+        {
+            Uploader.Request(args[1], new List<string>(args).GetRange(2, args.Length - 2));
+        }
+        else if (args.Length >= 2 && args[0] == "--send")
+        {
+            if (!Directory.Exists(Uploader.Drive))
+            {
+                MessageBox.Show("Drive T: is not there yet. Open Tele2Drive and try again.", "Telegram drive");
+                return;
+            }
+            using (FolderBrowserDialog pick = new FolderBrowserDialog())
+            {
+                pick.Description = "Choose a folder on T: (each top folder is one private channel)";
+                pick.SelectedPath = Uploader.Drive;
+                if (pick.ShowDialog() != DialogResult.OK) return;
+                if (!pick.SelectedPath.StartsWith(Uploader.Drive, StringComparison.OrdinalIgnoreCase))
+                {
+                    MessageBox.Show("Please choose a folder on drive T:.", "Telegram drive");
+                    return;
+                }
+                Uploader.Request(pick.SelectedPath.Substring(Uploader.Drive.Length), new List<string>(args).GetRange(1, args.Length - 1));
+            }
+        }
+    }
+
+    [STAThread]
+    static void Main(string[] args)
+    {
+        Application.EnableVisualStyles();
+        if (Setup.Handle(args)) return;
+        Queue(args);
+        bool first;
+        using (Mutex m = new Mutex(true, "Tele2DriveBar", out first))
+        {
+            if (!first) return;
+            Application.Run(new App());
+        }
+    }
+}

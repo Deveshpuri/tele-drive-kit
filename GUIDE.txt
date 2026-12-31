@@ -1,0 +1,67 @@
+TELEGRAM AS A DRIVE ON YOUR PC - STEP BY STEP
+(Windows 10 or 11, 64-bit. You use YOUR OWN Telegram account and keys.)
+
+WHAT YOU GET
+- A drive T: in File Explorer. Files you copy there are stored in your Telegram.
+- Each top folder becomes a private channel that only you are in. Inner folders
+  share that channel.
+- Big files are split into parts and play as one file on the PC.
+- A small progress bar (bottom-right): percent, speed, folder, list of files.
+- "Send to > Telegram drive (auto-retry)": keeps trying until the file is really sent.
+
+READ FIRST
+- Tele2Drive is a free, unofficial, BETA app made by other people, not by Telegram.
+  Its installer is not signed. Once signed in it can reach your whole account.
+  Use a SECOND Telegram account if you can.
+- Never keep your only copy of a file there. Telegram may limit accounts.
+- Never share your api_hash, login codes or QR code.
+
+STEP 1 - Protect the account
+  Telegram > Settings > Privacy and Security > Two-Step Verification: turn it on.
+
+STEP 2 - Get your own keys
+  1. Open https://my.telegram.org and log in with your phone number.
+  2. API development tools > create an application (any name without "Telegram",
+     platform Desktop).
+  3. Keep the page open: you need api_id and api_hash in step 4.
+
+STEP 3 - Install Tele2Drive (version 0.11.3)
+  1. https://github.com/dimzfrantic/Tele2Drive/releases/tag/v0.11.3
+  2. Download Tele2Drive-Public-Setup.exe and scan it with your antivirus.
+  3. Run it. Choose "Only for me". If Windows warns you: More info > Run anyway.
+
+STEP 4 - Sign in
+  1. Open Tele2Drive, paste api_id and api_hash.
+  2. Phone: Telegram > Settings > Devices > Link Desktop Device, scan the QR code.
+  3. Check that drive T: appears. (This package expects the letter T:.)
+
+STEP 5 - Add the progress bar and auto-retry
+  1. Quit Tele2Drive: right-click its icon near the clock.
+  2. Unzip this package, then double-click SETUP.cmd.
+     If Windows warns you: More info > Run anyway.
+  It changes a few lines inside your Tele2Drive (a backup is kept), so that the
+  bar can see the progress, and adds two shortcuts.
+
+HOW TO USE
+- Best way to upload: right-click a file or folder > Send to >
+  Telegram drive (auto-retry) > choose a folder on T:.
+  (Windows 11: hold Shift while right-clicking, or "Show more options".)
+  Keep the original until the bar says Sent. If internet or power goes, it sends
+  that file again from 0% when you are back and signed in to Windows.
+- Normal copy to T: also works, but is NOT retried. Windows can say the copy is
+  complete even when the upload was cut off. Use Copy, never Move.
+- Phone: open the channel in the Telegram app. Files under about 1.9 GB are one
+  piece (MP4 plays best). Bigger files appear as parts and do not play as one.
+- To stop retries: right-click the bar's icon near the clock.
+- Deleting a whole top folder on T: keeps its channel on Telegram. Delete the
+  channel in Telegram if you want it gone.
+
+IF SOMETHING IS WRONG
+- No bar: run "Tele2DriveBar.exe" in the Tele2Drive-Bar folder of your user folder.
+- Tele2Drive updated and the bar stays empty: quit Tele2Drive, run SETUP.cmd again.
+  A newer version may not be supported; SETUP will say so and change nothing.
+- Lost laptop: Telegram > Settings > Devices > end that session.
+
+REMOVE IT
+  Quit Tele2Drive, then double-click UNDO.cmd. Uninstall Tele2Drive from
+  Windows Settings > Apps.

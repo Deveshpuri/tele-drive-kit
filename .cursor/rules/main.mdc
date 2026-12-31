@@ -1,0 +1,14 @@
+---
+description: Main defaults — read engineering map first, low-token, update map on major changes
+alwaysApply: true
+---
+
+# Main project rules
+
+1. Read `docs/ENGINEERING_CONTEXT_MAP.md` before substantial work.
+2. Use targeted reads only.
+3. Keep replies concise.
+4. Update engineering map after material architecture changes.
+5. Never commit keys, sessions, logs or personal files.
+6. Avoid unnecessary rewrites.
+7. Prefer production-safe fixes.
