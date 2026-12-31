@@ -106,3 +106,7 @@ Open the channel in the Telegram app. Files under about 1.9 GB are one piece (MP
 Quit Tele2Drive and double-click `UNDO.cmd`. Then uninstall Tele2Drive from Windows **Settings → Apps**.
 
 The pictures above are drawn by the bar's own code with made-up file names.
+
+## License
+
+The code and guide in this repository are under the [MIT license](LICENSE). Tele2Drive is a separate project with its own license and terms.
