@@ -21,7 +21,7 @@ The drive itself is [Tele2Drive](https://github.com/dimzfrantic/Tele2Drive), a f
 - **Progress bar:** overall percent, size, speed and files done, for uploads and downloads. After a few seconds it shrinks to a round **%** circle; click it to open it again.
 - **Checks twice:** 7 minutes after a file appears on the drive, the bar looks again, and sends it again if it is gone.
 - **Click for the list:** every file with its folder, so you can see which channel it goes to.
-- **Starts with Windows:** the bar and the retry queue.
+- **Starts with Windows:** the bar and the retry queue. The bar also opens with Tele2Drive and when a transfer starts, stays in front of other windows, and tells you if a Tele2Drive update means `SETUP.cmd` must be run again.
 
 **Fixes and speed-ups inside Tele2Drive 0.11.3** (applied by `SETUP.cmd`, removed by `UNDO.cmd`)
 - **Split files no longer break:** during a long upload, a finished part could be listed as a separate file and the real file then dropped from the list.

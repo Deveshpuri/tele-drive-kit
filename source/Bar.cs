@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using System.Web.Script.Serialization;
@@ -50,6 +51,15 @@ class BarForm : Form
     }
 
     public bool UnderMouse { get { return Visible && Bounds.Contains(Cursor.Position); } }
+
+    [DllImport("user32.dll")]
+    static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);
+
+    // other always-on-top windows (screen sharing, the taskbar) can cover the bar, so bring it back in front
+    public void Raise()
+    {
+        if (Visible) SetWindowPos(Handle, (IntPtr)(-1), 0, 0, 0, 0, 0x13); // topmost; no move, resize or focus
+    }
 
     // called on every tick: stays open while the mouse is on it
     public void Settle()
@@ -230,8 +240,36 @@ class App : ApplicationContext
         tray.ContextMenu = menu;
         tray.Visible = true;
         timer.Interval = 600;
-        timer.Tick += delegate { try { Tick(); } catch (IOException) { } };
+        // one bad reading must not stop the bar
+        timer.Tick += delegate { try { Tick(); } catch (IOException) { } catch (Exception e) { Note(e); } };
         timer.Start();
+    }
+
+    string lastError;
+    DateTime appSeen;
+
+    void Note(Exception e)
+    {
+        if (e.Message == lastError) return;
+        lastError = e.Message;
+        try { File.AppendAllText(Path.Combine(Uploader.Home, "bar.log"), DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " " + e + Environment.NewLine); }
+        catch (Exception) { }
+    }
+
+    // An update or reinstall of Tele2Drive removes our change, and then there is nothing to show: say so.
+    void CheckApp()
+    {
+        DateTime written = File.GetLastWriteTime(Setup.Asar);
+        if (written == appSeen) return;
+        bool prepared = Setup.StillPrepared();
+        appSeen = written;
+        if (!prepared) tray.ShowBalloonTip(20000, "Progress bar needs setup again", "Tele2Drive was updated or reinstalled. Run SETUP.cmd again.", ToolTipIcon.Warning);
+    }
+
+    static long Number(IDictionary<string, object> entry, string name)
+    {
+        object value;
+        return entry.TryGetValue(name, out value) && value != null ? Convert.ToInt64(value) : 0;
     }
 
     static string Size(long b)
@@ -349,7 +387,7 @@ class App : ApplicationContext
             IDictionary<string, object> e = (IDictionary<string, object>)o;
             string id = Convert.ToString(e["id"]), type = Convert.ToString(e["type"]), name = Convert.ToString(e["name"]);
             string folder = e.ContainsKey("folder") ? Convert.ToString(e["folder"]) : "";
-            long done = Convert.ToInt64(e["done"] ?? 0), total = Convert.ToInt64(e["total"] ?? 0);
+            long done = Number(e, "done"), total = Number(e, "total");
             if (type == "falhou")
             {
                 Item bad = batch.Find(delegate(Item x) { return !x.Download && x.Name == name && x.State != "done"; });
@@ -442,6 +480,7 @@ class App : ApplicationContext
     {
         ticks++;
         DateTime now = DateTime.Now;
+        if (ticks % 50 == 2) CheckApp();
         ReadTransfers();
         Update(now);
         ReadLog();
@@ -487,7 +526,9 @@ class App : ApplicationContext
         }
         form.Data.Step = ticks;
         form.Place();
-        if (!form.Visible) form.Show();
+        bool shown = !form.Visible;
+        if (shown) form.Show();
+        if (shown || ticks % 5 == 0) form.Raise();
     }
 
     // "--send <files>" (from the right-click menu) asks for a folder; "--add <folder> <files>" does not.

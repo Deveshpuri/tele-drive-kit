@@ -34,6 +34,29 @@ setInterval(() => {
 }, 500);
 ";
 
+    // Without this the bar only starts with Windows, so a closed bar stayed closed during the next transfer.
+    const string OpenMark = "PCDRIVE-OPEN-BAR";
+    const string SpawnLine = "const { spawn } = require('child_process');";
+    const string Opener = @"
+
+// --- PCDRIVE-OPEN-BAR: the bar opens with Tele2Drive, and again when a transfer begins ---
+const __barExe = path.join(require('os').homedir(), 'Tele2Drive-Bar', 'Tele2DriveBar.exe');
+const __barOpen = () => {
+  try {
+    if (process.platform === 'win32' && fs.existsSync(__barExe)) spawn(__barExe, [], { detached: true, stdio: 'ignore' }).on('error', () => {}).unref();
+  } catch {}
+};
+let __barBusy = false;
+__barOpen();
+setInterval(() => {
+  try {
+    const busy = !!engine && engine._atividadeVisivel().length > 0;
+    if (busy && !__barBusy) __barOpen(); // a second copy closes itself at once
+    __barBusy = busy;
+  } catch {}
+}, 2000);
+";
+
     // Two Tele2Drive bugs with files over 1.9 GB: the part labels say "(part 1/2)" but the channel check
     // looked for "parte", so a part was imported as its own file; and two entries pointing at one message
     // made the "deleted files" check drop the real file from the list.
@@ -96,7 +119,7 @@ setInterval(() => {
 
   ";
 
-    static readonly string Asar = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+    public static readonly string Asar = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         @"Programs\Tele2Drive Public\resources\app.asar");
     static readonly string Backup = Path.Combine(Uploader.Home, "app.asar.original");
 
@@ -157,9 +180,10 @@ setInterval(() => {
         string mainText = Encoding.UTF8.GetString(Slice(old, main)), webdavText = Encoding.UTF8.GetString(Slice(old, webdav));
         string foldersText = Encoding.UTF8.GetString(Slice(old, folders)), telegramText = Encoding.UTF8.GetString(Slice(old, telegram));
         bool bar = !mainText.Contains(Mark), parts = !foldersText.Contains(PartFixed), exists = !telegramText.Contains(ExistsFixed);
-        bool speed = !telegramText.Contains("_mediaSender");
-        if (!bar && !parts && !exists && !speed) return "Tele2Drive was already prepared.";
+        bool speed = !telegramText.Contains("_mediaSender"), opener = !mainText.Contains(OpenMark);
+        if (!bar && !parts && !exists && !speed && !opener) return "Tele2Drive was already prepared.";
         if ((bar && (!mainText.Contains("let engine") || !mainText.Contains("const dataDir") || !webdavText.Contains(Line)))
+            || (opener && !mainText.Contains(SpawnLine))
             || (parts && !foldersText.Contains(PartCheck)) || (exists && !telegramText.Contains(ExistsCheck))
             || (speed && !(telegramText.Contains(SendLine) && telegramText.Contains(UpCount) && telegramText.Contains(ChunkMethod))))
             throw new InvalidOperationException("This Tele2Drive version looks different (the guide uses 0.11.3). Nothing was changed.");
@@ -167,11 +191,9 @@ setInterval(() => {
         if (bar) File.Copy(asar, backup, true); // otherwise the backup we already have is the original
         MemoryStream data = new MemoryStream();
         data.Write(old, 0, old.Length);
-        if (bar)
-        {
-            Replace(data, main, Encoding.UTF8.GetBytes(mainText + Snippet.Replace("\r\n", "\n")));
-            Replace(data, webdav, Encoding.UTF8.GetBytes(webdavText.Replace(Line, Line + " t.path = node.path;")));
-        }
+        if (bar || opener)
+            Replace(data, main, Encoding.UTF8.GetBytes(mainText + ((bar ? Snippet : "") + (opener ? Opener : "")).Replace("\r\n", "\n")));
+        if (bar) Replace(data, webdav, Encoding.UTF8.GetBytes(webdavText.Replace(Line, Line + " t.path = node.path;")));
         if (parts) Replace(data, folders, Encoding.UTF8.GetBytes(foldersText.Replace(PartCheck, PartFixed)));
         if (exists || speed)
         {
@@ -223,11 +245,26 @@ setInterval(() => {
         l.InvokeMember("Save", BindingFlags.InvokeMethod, null, link, null);
     }
 
+    // Tele2Drive usually sits hidden near the clock, so offer to close it instead of only asking the user to.
     static bool AppOpen()
     {
         if (Process.GetProcessesByName("Tele2Drive Public").Length == 0) return false;
-        MessageBox.Show("Quit Tele2Drive first (right-click its icon near the clock), then run this again.", "Telegram drive");
+        if (MessageBox.Show("Tele2Drive is running (icon near the clock). Close it now and carry on?\n\nAnything uploading will start again later.",
+            "Telegram drive", MessageBoxButtons.YesNo) != DialogResult.Yes) return true;
+        ProcessStartInfo kill = new ProcessStartInfo("taskkill", "/F /T /IM \"Tele2Drive Public.exe\"");
+        kill.CreateNoWindow = true;
+        kill.UseShellExecute = false;
+        using (Process p = Process.Start(kill)) p.WaitForExit();
+        System.Threading.Thread.Sleep(3000); // let it let go of its files
+        if (Process.GetProcessesByName("Tele2Drive Public").Length == 0) return false;
+        MessageBox.Show("Could not close Tele2Drive. Quit it from its icon near the clock, then run this again.", "Telegram drive");
         return true;
+    }
+
+    // false = Tele2Drive is installed but our change is gone
+    public static bool StillPrepared()
+    {
+        return !File.Exists(Asar) || Encoding.ASCII.GetString(File.ReadAllBytes(Asar)).Contains(Mark);
     }
 
     // true = the argument was a setup command and has been handled
@@ -243,22 +280,32 @@ setInterval(() => {
                 MessageBox.Show("Install Tele2Drive first (choose \"Only for me\"), then run this again.", "Telegram drive");
                 return true;
             }
-            if (AppOpen()) return true;
+            if (AppOpen())
+            {
+                if (args[0] == "--setup") Process.Start(Application.ExecutablePath); // keep the bar running
+                return true;
+            }
             if (args[0] == "--setup")
             {
                 string done = Patch(Asar, Backup);
-                Shortcut(startup, "");
-                Shortcut(sendTo, "--send");
                 Process.Start(Path.Combine(Path.GetDirectoryName(Path.GetDirectoryName(Asar)), "Tele2Drive Public.exe"));
                 Process.Start(Application.ExecutablePath);
-                MessageBox.Show(done + "\n\nThe progress bar now starts with Windows.\nRight-click any file > Send to > Telegram drive (auto-retry).", "Telegram drive");
+                try
+                {
+                    Shortcut(startup, "");
+                    Shortcut(sendTo, "--send");
+                    done += "\n\nThe progress bar now starts with Windows.\nRight-click any file > Send to > Telegram drive (auto-retry).";
+                }
+                catch (Exception) { done += "\n\nThe progress bar opens with Tele2Drive, but Windows would not create the shortcuts."; }
+                MessageBox.Show(done, "Telegram drive");
             }
             else
             {
-                if (File.Exists(Backup)) File.Copy(Backup, Asar, true);
+                // after an app update the saved copy is an older version, so only put it back over our own change
+                if (File.Exists(Backup) && StillPrepared()) File.Copy(Backup, Asar, true);
                 File.Delete(startup);
                 File.Delete(sendTo);
-                MessageBox.Show("Removed. Tele2Drive is back to how it was.\nClose the progress bar from its icon near the clock.", "Telegram drive");
+                MessageBox.Show("Removed. Tele2Drive is back to how it was.", "Telegram drive");
             }
         }
         catch (Exception e) { MessageBox.Show("Setup did not finish: " + e.Message, "Telegram drive"); }

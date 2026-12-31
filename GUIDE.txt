@@ -38,7 +38,7 @@ STEP 4 - Sign in
 
 STEP 5 - Add the progress bar and auto-retry
   1. Quit Tele2Drive: right-click its icon near the clock.
-  2. Unzip this package, then double-click SETUP.cmd.
+  2. Right-click this zip > Extract All, then double-click SETUP.cmd.
      If Windows warns you: More info > Run anyway.
   It changes a few lines inside your Tele2Drive (a backup is kept): the bar can
   see the progress, a bug with files over 1.9 GB is fixed, and uploads use
@@ -59,7 +59,7 @@ HOW TO USE
   channel in Telegram if you want it gone.
 
 IF SOMETHING IS WRONG
-- No bar: run "Tele2DriveBar.exe" in the Tele2Drive-Bar folder of your user folder.
+- The bar opens with Tele2Drive and when a transfer starts. No bar: run SETUP.cmd again.
 - Tele2Drive updated and the bar stays empty: quit Tele2Drive, run SETUP.cmd again.
   A newer version may not be supported; SETUP will say so and change nothing.
 - Lost laptop: Telegram > Settings > Devices > end that session.
