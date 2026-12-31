@@ -35,6 +35,29 @@ class BarForm : Form
     public const int Head = 76, Row = 44, More = 20, BarWidth = 340, MaxRows = 7;
     public static readonly Color Blue = Color.FromArgb(56, 161, 235), Green = Color.FromArgb(74, 214, 130), Red = Color.FromArgb(232, 90, 90);
     public View Data = new View();
+    // After a few seconds the bar shrinks to a round bubble with the percentage; a click opens it.
+    public const int Bubble = 58, OpenSeconds = 6;
+    public bool Mini;
+    DateTime openUntil, openedAt;
+
+    public void Open()
+    {
+        openUntil = DateTime.Now.AddSeconds(OpenSeconds);
+        if (!Mini) return;
+        Mini = false;
+        openedAt = DateTime.Now;
+        Place();
+    }
+
+    public bool UnderMouse { get { return Visible && Bounds.Contains(Cursor.Position); } }
+
+    // called on every tick: stays open while the mouse is on it
+    public void Settle()
+    {
+        if (Mini) return;
+        if (UnderMouse) openUntil = DateTime.Now.AddSeconds(OpenSeconds);
+        else if (DateTime.Now > openUntil) { Mini = true; Data.Expanded = false; Data.Scroll = 0; }
+    }
 
     public BarForm()
     {
@@ -70,14 +93,42 @@ class BarForm : Form
     public void Place()
     {
         Rectangle area = Screen.PrimaryScreen.WorkingArea;
-        int h = WantedHeight;
-        SetBounds(area.Right - BarWidth - 12, area.Bottom - h - 12, BarWidth, h);
+        int w = Mini ? Bubble : BarWidth, h = Mini ? Bubble : WantedHeight;
+        SetBounds(area.Right - w - 12, area.Bottom - h - 12, w, h);
+        if (Mini && Region == null)
+        {
+            using (System.Drawing.Drawing2D.GraphicsPath round = new System.Drawing.Drawing2D.GraphicsPath())
+            {
+                round.AddEllipse(0, 0, Bubble, Bubble);
+                Region = new Region(round);
+            }
+        }
+        else if (!Mini && Region != null) Region = null;
         Invalidate();
+    }
+
+    void PaintBubble(Graphics g)
+    {
+        g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+        Rectangle ring = new Rectangle(4, 4, Bubble - 9, Bubble - 9);
+        using (Pen track = new Pen(Color.FromArgb(52, 66, 82), 5f)) g.DrawEllipse(track, ring);
+        using (Pen fill = new Pen(Data.Color, 5f))
+        {
+            if (Data.Fraction < 0) g.DrawArc(fill, ring, (Data.Step * 30) % 360, 90);
+            else if (Data.Fraction > 0) g.DrawArc(fill, ring, -90, (float)(360 * Math.Min(1.0, Data.Fraction)));
+        }
+        string text = Data.Color == Green ? "✓" : Data.Color == Red ? "✕" : Data.Title.StartsWith("…") ? "…"
+            : Data.Fraction >= 0 ? (int)(Data.Fraction * 100) + "%" : "⬇";
+        using (Font bold = new Font("Segoe UI", 9f, FontStyle.Bold))
+            TextRenderer.DrawText(g, text, bold, new Rectangle(0, 0, Bubble, Bubble), Color.White,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
     }
 
     protected override void OnMouseDown(MouseEventArgs e)
     {
         if (e.Button != MouseButtons.Left) return;
+        if (Mini) { Open(); return; }
+        if ((DateTime.Now - openedAt).TotalMilliseconds < 300) return; // the click that opened the bubble
         Data.Expanded = !Data.Expanded;
         Data.Scroll = 0;
         Place();
@@ -111,6 +162,7 @@ class BarForm : Form
     protected override void OnPaint(PaintEventArgs e)
     {
         Graphics g = e.Graphics;
+        if (Mini) { PaintBubble(g); return; }
         Color grey = Color.FromArgb(170, 185, 200), link = Color.FromArgb(120, 190, 245);
         using (Font bold = new Font("Segoe UI", 9f, FontStyle.Bold))
         using (Font small = new Font("Segoe UI", 8.25f))
@@ -128,10 +180,10 @@ class BarForm : Form
                 {
                     Item t = Data.Items[Math.Min(Data.Items.Count - 1, Data.Scroll + i)];
                     int y = top + i * Row;
-                    double f = t.State == "done" ? 1 : t.Download ? -1 : t.Total > 0 ? t.Done / (double)t.Total : -1;
+                    double f = t.State == "done" ? 1 : t.Total > 0 ? Math.Min(0.99, t.Done / (double)t.Total) : -1;
                     if (t.State == "wait" || t.State == "stopped" || t.State == "failed") f = 0;
                     string status = t.State == "done" ? "✓" : t.State == "failed" ? "✕ failed" : t.State == "stopped" ? "stopped"
-                        : t.State == "wait" ? "waiting" : t.Download ? "⬇" : f >= 0 ? (int)(f * 100) + "%" : "⬆";
+                        : t.State == "wait" ? "waiting" : f >= 0 ? (t.Download ? "⬇ " : "") + (int)(f * 100) + "%" : t.Download ? "⬇" : "⬆";
                     Color c = t.State == "done" ? Green : t.State == "failed" ? Red : Blue;
                     Write(g, t.Name, small, Color.White, 10, y + 4, BarWidth - 90, false);
                     Write(g, status, small, c, BarWidth - 80, y + 4, 70, true);
@@ -164,7 +216,7 @@ class App : ApplicationContext
     object[] entries = new object[0];
     DateTime idleSince;
     long logPos = -1;
-    int ticks;
+    int ticks, seenAdded, seenEnded;
     bool running;
 
     public App()
@@ -267,6 +319,29 @@ class App : ApplicationContext
         }
     }
 
+    // Size of a file in Tele2Drive's saved file list, or 0 if it is not there.
+    long FileSize(string folder, string name)
+    {
+        string wanted = (folder == "Tele2Drive" || folder == "" ? "" : "/" + folder) + "/" + name;
+        try
+        {
+            string text;
+            using (FileStream f = new FileStream(Path.Combine(data, "indice.json"), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+            using (StreamReader r = new StreamReader(f, Encoding.UTF8)) text = r.ReadToEnd();
+            JavaScriptSerializer big = new JavaScriptSerializer();
+            big.MaxJsonLength = int.MaxValue;
+            IDictionary<string, object> root = (IDictionary<string, object>)big.DeserializeObject(text);
+            foreach (object o in (object[])root["nodes"])
+            {
+                IDictionary<string, object> n = (IDictionary<string, object>)o;
+                if (Convert.ToString(n["type"]) == "file" && string.Equals(Convert.ToString(n["path"]), wanted, StringComparison.OrdinalIgnoreCase))
+                    return Convert.ToInt64(n["size"]);
+            }
+        }
+        catch (Exception) { }
+        return 0;
+    }
+
     void Update(DateTime now)
     {
         foreach (object o in entries)
@@ -285,6 +360,8 @@ class App : ApplicationContext
             t.LastSeen = now;
             if (type == "baixando")
             {
+                // the app only reports the piece being read, so take the file's size from the drive's list
+                if (t.Total == 0) t.Total = FileSize(folder, name);
                 // one video is read in many pieces, so add them up
                 long before;
                 t.Parts.TryGetValue(id, out before);
@@ -313,6 +390,7 @@ class App : ApplicationContext
         List<Item> active = batch.FindAll(delegate(Item x) { return x.Active; });
         int ups = 0, downs = 0, finished = 0, failed = 0;
         long done = 0, total = 0, moved = 0;
+        bool unknown = false; // a file whose size we do not know
         Dictionary<string, bool> folders = new Dictionary<string, bool>();
         foreach (Item t in batch)
         {
@@ -321,7 +399,12 @@ class App : ApplicationContext
             if (t.State == "done") finished++;
             if (t.State == "failed") failed++;
             moved += t.Done;
-            if (!t.Download && t.State != "failed" && t.State != "stopped") { done += t.Done; total += t.Total; }
+            if (t.State != "failed" && t.State != "stopped")
+            {
+                if (t.Total <= 0) unknown = true;
+                done += t.State == "done" ? t.Total : Math.Min(t.Done, t.Total * 99 / 100);
+                total += t.Total;
+            }
         }
 
         samples.Enqueue(new KeyValuePair<DateTime, long>(now, moved));
@@ -339,8 +422,8 @@ class App : ApplicationContext
         {
             v.Title = (downs > 0 && ups == 0 ? "⬇ " : "⬆ ") + verb + "  " + what;
             v.Color = BarForm.Blue;
-            v.Fraction = ups > 0 && total > 0 ? done / (double)total : -1;
-            v.Detail = ups > 0 && total > 0 ? (int)(v.Fraction * 100) + "%   " + Size(done) + " of " + Size(total) : Size(moved);
+            v.Fraction = !unknown && total > 0 ? done / (double)total : -1;
+            v.Detail = v.Fraction >= 0 ? (int)(v.Fraction * 100) + "%   " + Size(done) + " of " + Size(total) : Size(moved);
             if (batch.Count > 1) v.Detail += "   " + finished + "/" + batch.Count + " done";
             if (speed > 0) v.Detail += "   " + Size(speed) + "/s";
         }
@@ -369,15 +452,23 @@ class App : ApplicationContext
         if (active || queued > 0) idleSince = now;
         else if (idleSince == DateTime.MinValue) idleSince = now;
 
-        // finished: hide after a while, unless the list is open
-        if ((now - idleSince).TotalSeconds > 8 && !form.Data.Expanded)
+        // finished: hide after a while, unless the list is open or the mouse is on it
+        if ((now - idleSince).TotalSeconds > 20 && !form.Data.Expanded && !form.UnderMouse)
         {
             batch.Clear();
             samples.Clear();
             idleSince = DateTime.MinValue;
+            seenAdded = seenEnded = 0;
             form.Hide();
             return;
         }
+        // pop up again when something is added or finishes
+        int added = batch.Count + queued;
+        int ended = batch.FindAll(delegate(Item x) { return !x.Active; }).Count;
+        if (!form.Visible || added > seenAdded || ended > seenEnded) form.Open();
+        seenAdded = added;
+        seenEnded = ended;
+        form.Settle();
         if (!active && queued > 0)
         {
             // nothing is moving right now, but files are still waiting to be sent

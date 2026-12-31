@@ -11,16 +11,22 @@ The drive itself is [Tele2Drive](https://github.com/dimzfrantic/Tele2Drive), a f
 **From Tele2Drive**
 - A drive `T:` in File Explorer. Files you put there are stored in your Telegram.
 - Each top folder becomes a private channel that only you are in.
-- Big files are split into parts and play as one file on the PC.
+- Files over about 1.9 GB are split into parts and show as one file on the PC.
 - The drive starts with Windows.
 
 **Added by this kit**
 - **Whole-folder upload with auto-retry:** right-click a folder → **Send to → Telegram drive (auto-retry)**. Inner folders are kept on `T:` and go into the same channel. Each file is checked against the drive's file list, and sent again if it did not arrive.
 - **Survives lost internet or a dead laptop:** the queue is saved, and sending carries on when you are back and signed in. A cut-off file starts again from 0%.
 - **Does not overwrite:** a different file with the same name gets a number added.
-- **Progress bar:** overall percent, size, speed and files done.
+- **Progress bar:** overall percent, size, speed and files done, for uploads and downloads. After a few seconds it shrinks to a round **%** circle; click it to open it again.
+- **Checks twice:** 7 minutes after a file appears on the drive, the bar looks again, and sends it again if it is gone.
 - **Click for the list:** every file with its folder, so you can see which channel it goes to.
 - **Starts with Windows:** the bar and the retry queue.
+
+**Fixes and speed-ups inside Tele2Drive 0.11.3** (applied by `SETUP.cmd`, removed by `UNDO.cmd`)
+- **Split files no longer break:** during a long upload, a finished part could be listed as a separate file and the real file then dropped from the list.
+- **Faster uploads:** pieces go over up to 4 connections, and the number in flight adjusts to how fast they come back. In one test on one Wi-Fi, a 3 GB file took 18 minutes instead of 36. Your result will depend on your network.
+- **Rides out short outages:** a piece is retried for a few minutes before the whole file has to start again.
 
 This is one-way sending, not two-way sync: deleting or changing a file on your PC does not change what is already on Telegram.
 
@@ -71,6 +77,10 @@ A normal copy to `T:` also works, but it is **not retried**, and Windows can say
 Sending one file:
 
 ![Sending](images/bar-sending.png)
+
+It shrinks to a circle after a few seconds; click the circle to open it (it shows the percent, or a tick when done):
+
+![Circle](images/bubble.png)
 
 Click the bar to open the list of files, and click again to close it:
 

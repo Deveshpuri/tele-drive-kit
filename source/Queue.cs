@@ -14,6 +14,7 @@ public class Job
     public string Src, Rel; // Rel is the path on the drive, e.g. "folder 1/photo.jpg"
     public long Size;
     public int Tries;
+    public long Sent; // when it first showed up on the drive (ticks); 0 = still to be sent
 }
 
 public class Uploader
@@ -32,7 +33,7 @@ public class Uploader
     DateTime startedApp = DateTime.MinValue;
 
     // ---- called by the window ----
-    public int Count { get { lock (gate) return jobs.Count; } }
+    public int Count { get { lock (gate) return jobs.FindAll(delegate(Job j) { return j.Sent == 0; }).Count; } }
     public string Status { get { lock (gate) return status; } }
     public string NextFolder
     {
@@ -40,9 +41,10 @@ public class Uploader
         {
             lock (gate)
             {
-                if (jobs.Count == 0) return "";
-                int slash = jobs[0].Rel.LastIndexOf('/');
-                return slash < 0 ? "Tele2Drive" : jobs[0].Rel.Substring(0, slash);
+                Job next = jobs.Find(delegate(Job j) { return j.Sent == 0; });
+                if (next == null) return "";
+                int slash = next.Rel.LastIndexOf('/');
+                return slash < 0 ? "Tele2Drive" : next.Rel.Substring(0, slash);
             }
         }
     }
@@ -178,6 +180,8 @@ public class Uploader
         source = source.TrimEnd('\\');
         if (source.StartsWith(Drive, StringComparison.OrdinalIgnoreCase)) { Log("already on the drive: " + source); return; }
         string name = Path.GetFileName(source);
+        // accept "folder", "T:\folder" or "T:/folder"
+        if (destFolder.StartsWith(Drive.Substring(0, 2), StringComparison.OrdinalIgnoreCase)) destFolder = destFolder.Substring(2);
         string under = destFolder.Trim('/', '\\').Replace('\\', '/');
         string prefix = under == "" ? "" : under + "/";
         if (Directory.Exists(source))
@@ -216,6 +220,34 @@ public class Uploader
         Log(text + ": " + job.Rel);
     }
 
+    // Seen on the drive: keep it a few minutes more, in case the app's own checks drop it again.
+    const int RecheckMinutes = 7;
+
+    void Sent(Job job)
+    {
+        job.Sent = DateTime.Now.Ticks;
+        Save();
+        Log("sent: " + job.Rel);
+    }
+
+    void Recheck()
+    {
+        List<Job> due;
+        lock (gate) due = jobs.FindAll(delegate(Job j) { return j.Sent != 0 && DateTime.Now.Ticks - j.Sent > TimeSpan.FromMinutes(RecheckMinutes).Ticks; });
+        foreach (Job job in due)
+        {
+            long have = SentSize(job.Rel);
+            if (have != job.Size) { Thread.Sleep(5000); have = SentSize(job.Rel); }
+            if (have == job.Size) Finish(job, "confirmed");
+            else
+            {
+                job.Sent = 0; job.Tries = 0;
+                Save();
+                Log("no longer in the drive's list, will send again: " + job.Rel);
+            }
+        }
+    }
+
     // Waits, but keeps taking new requests and listening for "clear".
     void Pause(int seconds, string why)
     {
@@ -240,11 +272,12 @@ public class Uploader
     {
         if (clear) { lock (gate) jobs.Clear(); Save(); clear = false; Log("queue cleared"); }
         TakeRequests();
+        Recheck();
         Job job;
-        lock (gate) job = jobs.Count > 0 ? jobs[0] : null;
+        lock (gate) job = jobs.Find(delegate(Job j) { return j.Sent == 0; });
         if (job == null) { Say(""); Thread.Sleep(1000); return; }
 
-        if (SentSize(job.Rel) == job.Size) { Finish(job, "sent"); return; }
+        if (SentSize(job.Rel) == job.Size) { Sent(job); return; }
         if (!File.Exists(job.Src)) { Finish(job, "GIVEN UP, the original is no longer on the PC (" + job.Src + ")"); return; }
         if (!Online()) { Pause(15, "Waiting for internet"); return; }
         if (!AppRunning())
@@ -277,7 +310,7 @@ public class Uploader
         int quiet = 0;
         while (quiet < 20 && !clear)
         {
-            if (SentSize(job.Rel) == job.Size) { Finish(job, "sent"); return; }
+            if (SentSize(job.Rel) == job.Size) { Sent(job); return; }
             if (!AppRunning()) break;
             quiet = Transferring(fileName) ? 0 : quiet + 2;
             Thread.Sleep(2000);

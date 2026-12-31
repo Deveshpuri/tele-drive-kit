@@ -34,6 +34,68 @@ setInterval(() => {
 }, 500);
 ";
 
+    // Two Tele2Drive bugs with files over 1.9 GB: the part labels say "(part 1/2)" but the channel check
+    // looked for "parte", so a part was imported as its own file; and two entries pointing at one message
+    // made the "deleted files" check drop the real file from the list.
+    const string PartCheck = @"/\(parte \d+(\/\d+)?\)$/.test(legenda)";
+    const string PartFixed = @"/\((parte|part) \d+(\/\d+)?\)$/.test(legenda)";
+    const string ExistsCheck = "return ids.map((_, i) => !!(msgs[i] && msgs[i].media && !(msgs[i] instanceof Api.MessageEmpty)));";
+    const string ExistsFixed = "const byId = new Map(Array.from(msgs).filter((m) => m && !(m instanceof Api.MessageEmpty)).map((m) => [Number(m.id), m])); return ids.map((id) => !!byId.get(Number(id))?.media);";
+
+    // More speed: file pieces go over several connections instead of one, with more pieces in flight.
+    // The first connection is the library's usual one; extra ones are used only once they are ready.
+    const string SendLine = "const sender = await tg.client.getSender(tg.client.session.dcId);";
+    const string SendNew = "const sender = await tg._mediaSender(tg.client.session.dcId);";
+    const string UpCount = "const UP_PARALELO = 6;", UpCountNew = "const UP_PARALELO = 8; const CONNECTIONS = 4; const within = (p, ms) => { let timer; return Promise.race([p, new Promise((_, no) => { timer = setTimeout(() => no(new Error('part timed out')), ms); })]).finally(() => clearTimeout(timer)); };"; // 8 keeps the Wi-Fi queue shorter than 12 did
+
+    // Ride out a few minutes of bad network instead of giving up, and retry a piece that hangs.
+    static readonly string[,] Sturdy =
+    {
+        { "return sender.send(grande", "return within(sender.send(grande" },
+        { ": new Api.upload.SaveFilePart({ fileId, filePart: i, bytes }));", ": new Api.upload.SaveFilePart({ fileId, filePart: i, bytes })), 120000);" },
+        { "if (t < 8) { await new Promise((r) => setTimeout(r, 1000 * (t + 1))); continue; }", "tg._adapt(-1); if (t < 40) { await new Promise((r) => setTimeout(r, Math.min(5000, 1000 * (t + 1)))); continue; }" },
+        // adapt to the network: time every piece, and let that decide how many are in flight
+        { "while (voando.size >= UP_PARALELO) await", "while (voando.size >= tg._window()) await" },
+        { "await tg.floodWait.run('upload.SaveFilePart', async () => {", "const t0 = Date.now(); await tg.floodWait.run('upload.SaveFilePart', async () => {" },
+        { "enviado += bytes.length;", "tg._adapt(Date.now() - t0); enviado += bytes.length;" },
+        { "for (let attempt = 0; attempt < 5; attempt++) {", "for (let attempt = 0; attempt < 30; attempt++) {" },
+        { "if (attempt < 4) { await new Promise((r) => setTimeout(r, 500 * (attempt + 1))); continue; }", "if (attempt < 29) { await new Promise((r) => setTimeout(r, Math.min(5000, 500 * (attempt + 1)))); continue; }" },
+    };
+    const string ChunkMethod = "async _getChunk(part, offset, state) {";
+    const string PoolMethod = @"_window() { return Math.floor(this._win || 8); }
+
+  // More pieces in flight while they come back quickly, fewer when they crawl or fail.
+  _adapt(ms) {
+    let w = this._win || 8;
+    const now = Date.now();
+    if (ms >= 0 && ms < 900) w += 1 / w;
+    else if ((ms < 0 || ms > 3000) && now - (this._winCut || 0) > 2000) { w *= ms < 0 ? 0.5 : 0.75; this._winCut = now; }
+    this._win = Math.max(2, Math.min(24, w));
+  }
+
+  async _mediaSender(dcId) {
+    const client = this.client;
+    const usual = () => client.getSender(dcId);
+    if (dcId !== client.session.dcId) return usual();
+    let pool = this._pool;
+    if (!pool || pool.client !== client) pool = this._pool = { client, next: 0, extra: [], idle: null };
+    clearTimeout(pool.idle);
+    pool.idle = setTimeout(() => {
+      for (const x of pool.extra.splice(0)) if (x) x.sender.disconnect().catch(() => {});
+    }, 60000);
+    const i = pool.next++ % CONNECTIONS;
+    if (i === 0) return usual();
+    let x = pool.extra[i - 1];
+    if (!x) {
+      const sender = client._createExportedSender(dcId);
+      const made = x = pool.extra[i - 1] = { sender, ready: false };
+      client._connectSender(sender, dcId).then(() => { made.ready = true; }).catch(() => {});
+    }
+    return x.ready && x.sender.isConnected() ? x.sender : usual();
+  }
+
+  ";
+
     static readonly string Asar = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         @"Programs\Tele2Drive Public\resources\app.asar");
     static readonly string Backup = Path.Combine(Uploader.Home, "app.asar.original");
@@ -91,16 +153,43 @@ setInterval(() => {
         Array.Copy(raw, 8 + headerSize, old, 0, old.Length);
 
         Dictionary<string, object> main = Entry(header, "main.js"), webdav = Entry(header, "src", "webdav.js");
+        Dictionary<string, object> folders = Entry(header, "src", "pastas.js"), telegram = Entry(header, "src", "telegram.js");
         string mainText = Encoding.UTF8.GetString(Slice(old, main)), webdavText = Encoding.UTF8.GetString(Slice(old, webdav));
-        if (mainText.Contains(Mark)) return "Tele2Drive was already prepared.";
-        if (!mainText.Contains("let engine") || !mainText.Contains("const dataDir") || !webdavText.Contains(Line))
+        string foldersText = Encoding.UTF8.GetString(Slice(old, folders)), telegramText = Encoding.UTF8.GetString(Slice(old, telegram));
+        bool bar = !mainText.Contains(Mark), parts = !foldersText.Contains(PartFixed), exists = !telegramText.Contains(ExistsFixed);
+        bool speed = !telegramText.Contains("_mediaSender");
+        if (!bar && !parts && !exists && !speed) return "Tele2Drive was already prepared.";
+        if ((bar && (!mainText.Contains("let engine") || !mainText.Contains("const dataDir") || !webdavText.Contains(Line)))
+            || (parts && !foldersText.Contains(PartCheck)) || (exists && !telegramText.Contains(ExistsCheck))
+            || (speed && !(telegramText.Contains(SendLine) && telegramText.Contains(UpCount) && telegramText.Contains(ChunkMethod))))
             throw new InvalidOperationException("This Tele2Drive version looks different (the guide uses 0.11.3). Nothing was changed.");
 
-        File.Copy(asar, backup, true);
+        if (bar) File.Copy(asar, backup, true); // otherwise the backup we already have is the original
         MemoryStream data = new MemoryStream();
         data.Write(old, 0, old.Length);
-        Replace(data, main, Encoding.UTF8.GetBytes(mainText + Snippet.Replace("\r\n", "\n")));
-        Replace(data, webdav, Encoding.UTF8.GetBytes(webdavText.Replace(Line, Line + " t.path = node.path;")));
+        if (bar)
+        {
+            Replace(data, main, Encoding.UTF8.GetBytes(mainText + Snippet.Replace("\r\n", "\n")));
+            Replace(data, webdav, Encoding.UTF8.GetBytes(webdavText.Replace(Line, Line + " t.path = node.path;")));
+        }
+        if (parts) Replace(data, folders, Encoding.UTF8.GetBytes(foldersText.Replace(PartCheck, PartFixed)));
+        if (exists || speed)
+        {
+            if (exists) telegramText = telegramText.Replace(ExistsCheck, ExistsFixed);
+            if (speed)
+            {
+                // uploads only: several connections for downloads are not proven faster, so they stay as they were
+                telegramText = telegramText.Replace(SendLine, SendNew).Replace(UpCount, UpCountNew)
+                    .Replace(ChunkMethod, PoolMethod.Replace("\r\n", "\n") + ChunkMethod);
+                for (int i = 0; i < Sturdy.GetLength(0); i++)
+                {
+                    if (!telegramText.Contains(Sturdy[i, 0]))
+                        throw new InvalidOperationException("This Tele2Drive version looks different (the guide uses 0.11.3). Nothing was changed.");
+                    telegramText = telegramText.Replace(Sturdy[i, 0], Sturdy[i, 1]);
+                }
+            }
+            Replace(data, telegram, Encoding.UTF8.GetBytes(telegramText));
+        }
 
         byte[] text = Encoding.UTF8.GetBytes(json.Serialize(header));
         int padding = (4 - text.Length % 4) % 4, payload = 4 + text.Length + padding;
