@@ -13,7 +13,7 @@ WHAT YOU GET
   sent lately, with a planned rest of 8 to 12 minutes about every 3 GB.
 - "Send to > Telegram drive (auto-retry)": keeps trying until the file is really sent.
 
-READ FIRST
+READ FIRST (the full terms are in TERMS.md)
 - Tele2Drive is a free, unofficial, BETA app made by other people, not by Telegram.
   Its installer is not signed. Once signed in it can reach your whole account.
   Use a SECOND Telegram account if you can.
@@ -46,6 +46,18 @@ STEP 5 - Add the progress bar and auto-retry
   It changes a few lines inside your Tele2Drive (a backup is kept): the bar can
   see the progress, a bug with files over 1.9 GB is fixed, and big
   files are sent at a steady speed that Telegram accepts. It also adds two shortcuts.
+
+CHECK IT - try one small photo first
+  Make a folder Test on T:, send a photo there (see below), and make sure that
+  1. the bar says Sent, 2. the photo opens from T:, 3. Telegram on your phone has
+  a new private channel with it. Only then send important things.
+
+WHEN THE PC STARTS
+  Sign in to Windows. Tele2Drive, T: and the bar start by themselves, and files
+  that were waiting carry on. Nothing is sent while the PC sleeps.
+
+HOW LONG (big files, nothing else sent that day, no complaint from Telegram)
+  1 GB about 11 minutes, 5 GB about 1 hour 10 minutes, 10 GB about 3 hours.
 
 HOW TO USE
 - Best way to upload: right-click a file or folder > Send to >

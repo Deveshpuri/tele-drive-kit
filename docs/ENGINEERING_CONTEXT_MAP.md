@@ -25,7 +25,7 @@ Progress: patched Tele2Drive writes `dados/transfers.json` → bar reads it and 
 Sharing: Share window → `dados/share-requests/*.req` → `share.js` → Telegram → `dados/share-status.json` → window. Choices are kept in `dados/share.json`.
 
 ## §3 Docs
-`README.md` (full guide), `GUIDE.txt` (plain text).
+`README.md` (full guide), `GUIDE.txt` (plain text), `TERMS.md` (terms of use), `AGENTS.md` (rules, paths and checks for AI agents).
 
 ## §4 UI
 `source/Bar.cs`, `source/Share.cs`.

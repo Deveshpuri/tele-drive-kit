@@ -5,3 +5,8 @@
 *.req
 queue.json
 inbox/
+pace.txt
+speed.txt
+sent.json
+share*.json
+bar-position.txt
