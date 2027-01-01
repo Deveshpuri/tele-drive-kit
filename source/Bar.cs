@@ -364,9 +364,10 @@ class TimesForm : Form
     {
         DateTimePicker p = new DateTimePicker();
         p.Format = DateTimePickerFormat.Custom;
-        p.CustomFormat = "HH:mm";
+        // a Windows language without AM and PM keeps the 24-hour clock, else 11 in the morning and at night look the same
+        p.CustomFormat = System.Globalization.CultureInfo.CurrentCulture.DateTimeFormat.PMDesignator == "" ? "HH:mm" : "hh:mm tt";
         p.ShowUpDown = true;
-        p.Width = 64;
+        p.Width = 84;
         return p;
     }
 
@@ -405,8 +406,8 @@ class TimesForm : Form
         Daily.Width = 180;
         Put(Daily, 14, 56);
         Put(From, 196, 55);
-        Words("to", 268, 58, 20, 20);
-        Put(To, 292, 55);
+        Words("to", 285, 58, 20, 20);
+        Put(To, 307, 55);
         Words("A file that is being sent is always finished first. The PC must be on and awake at these times.", 14, 88, 372, 36);
         Words("After a safety stop (Telegram forced 3 breaks in an hour):", 14, 136, 372, 20);
         After.DropDownStyle = ComboBoxStyle.DropDownList;

@@ -78,7 +78,7 @@ HOW TO USE
   most 8 folders a day, to protect your number.
 - Stop on the bar: finishes the file on its way, then stops. Waiting files are kept.
   Continue goes on. Times: stop now and go on at a time, or send only at certain
-  hours every day, for example 23:00 to 07:00. The PC must be on and awake then.
+  hours every day, for example 11:00 PM to 7:00 AM. The PC must be on and awake then.
 - "Safety stop": Telegram forced 3 breaks within an hour. Wait, best until the next
   day, then click Continue.
 - To forget the waiting files: right-click the bar > Forget the waiting files.

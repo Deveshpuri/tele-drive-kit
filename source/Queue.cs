@@ -29,7 +29,8 @@ public class SendRules
     public long IgnoreTimesUntil;         // Continue was clicked outside the daily times
     public int AfterHours;                // after a safety stop: carry on after this many hours, 0 = wait for Continue
 
-    public static string Clock(int minutes) { return (minutes / 60).ToString("00") + ":" + (minutes % 60).ToString("00"); }
+    public static string Clock(DateTime t) { return t.ToString("h:mm tt", System.Globalization.CultureInfo.InvariantCulture); } // 11:05 PM
+    public static string Clock(int minutes) { return Clock(DateTime.MinValue.AddMinutes(minutes)); }
 
     // the next time the clock shows this
     public static DateTime Next(DateTime now, int minutes)
@@ -61,7 +62,7 @@ public class SendRules
         if (!IsStopped(now)) return "continues at " + Clock(From);
         if (ResumeAt == 0) return "click Continue to go on";
         DateTime t = new DateTime(ResumeAt);
-        return "continues " + (t.Date == now.Date ? "" : t.Date == now.Date.AddDays(1) ? "tomorrow " : t.ToString("d MMM ")) + "at " + t.ToString("HH:mm");
+        return "continues " + (t.Date == now.Date ? "" : t.Date == now.Date.AddDays(1) ? "tomorrow " : t.ToString("d MMM ")) + "at " + Clock(t);
     }
 
     public void Stop(DateTime now) { Stopped = "you"; StoppedAt = now.Ticks; ResumeAt = IgnoreTimesUntil = 0; }
@@ -227,8 +228,8 @@ public class Uploader
             }
             if (pausing) { mood = Mood.Resting; return status; }
             mood = Mood.Slow;
-            if (Gentle) return "Slow until " + gentleUntil.ToString("HH:mm") + ": Telegram asked to slow down";
-            if (now < oneByOneUntil) return "Careful until " + oneByOneUntil.ToString("HH:mm") + ": an upload did not finish";
+            if (Gentle) return "Slow until " + SendRules.Clock(gentleUntil) + ": Telegram asked to slow down";
+            if (now < oneByOneUntil) return "Careful until " + SendRules.Clock(oneByOneUntil) + ": an upload did not finish";
             mood = Mood.Normal;
             return "";
         }

@@ -276,7 +276,7 @@ public class ShareForm : Form
             if (paused != "") info.Text = "Stopped: Telegram said \"" + paused + "\". Nobody is added until you start again.";
             else if (notice != "") info.Text = notice;
             else if (found != null) info.Text = "Found " + found["name"] + " (" + found["username"] + "). Check that this is the right person" + ((bool)found["contact"] ? "." : "; you are not saved as contacts of each other, so adding may need an invite link.");
-            else if (next > 0) info.Text = "Added slowly to protect your number, at most 8 folders a day. Next: about " + new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc).AddMilliseconds(next).ToLocalTime().ToString("d MMM, HH:mm") + ".";
+            else if (next > 0) info.Text = "Added slowly to protect your number, at most 8 folders a day. Next: about " + new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc).AddMilliseconds(next).ToLocalTime().ToString("d MMM, h:mm tt", System.Globalization.CultureInfo.InvariantCulture) + ".";
             else if (user != null && edited) info.Text = "Untick anything that should stay private, then save. Nothing new is shared until you do.";
             else info.Text = "People you share with can view and download, not upload or delete.";
         }

@@ -121,8 +121,8 @@ A normal copy to `T:` also works, but it is **not retried**, and Windows can say
 | See it on my phone | Open the folder's channel in Telegram |
 | Let a friend see one folder | **Share** on the bar → their @username → tick that folder only |
 | Clear the screen | Click **–** on the bar, or drag it away |
-| Stop now and go on tonight | **Times** on the bar → tick **Stop now, and continue by itself at** → 23:00 → **Save** |
-| Send only at night | **Times** → **Every day, send only from** 23:00 to 07:00 → **Save** |
+| Stop now and go on tonight | **Times** on the bar → tick **Stop now, and continue by itself at** → 11:00 PM → **Save** |
+| Send only at night | **Times** → **Every day, send only from** 11:00 PM to 7:00 AM → **Save** |
 
 **Real uploads**, measured on one home Wi-Fi during one afternoon:
 
