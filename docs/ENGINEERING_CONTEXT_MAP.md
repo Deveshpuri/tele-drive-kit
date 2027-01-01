@@ -14,7 +14,8 @@ Small, targeted edits. No secrets, keys, logs or personal file names in the repo
   - `src/pastas.js`: skip `(part n/m)` captions on channel import.
   - `src/telegram.js`: match messages by id; upload over 2 connections (`_mediaSender`), up to 8 pieces in flight (`_adapt`), longer retries. Speed limit for files of 20 MB or more: `_pace` (sends pieces evenly), `_complaint` / `_quiet` / `_setSpeed` (0.7 to 2.8 MB/s, kept in `speed.txt`); `_count` / `_allowed` cap it by the amount sent in 3 and 24 hours (`sent.json`). Downloads stay on one connection.
 - `source/Queue.cs` (`Uploader`): auto-retry queue (`queue.json`, `inbox/`, `retry.log`), with a second check 7 minutes after a file appears (`Recheck`). Pacing: `Batch`, `Rest`, `SlowDown`, `TookBreak`, `PlannedRest`; times kept in `pace.txt`.
-- `source/Bar.cs` (`BarForm`, `App`): progress window, round circle (`Mini`; `Note` = speed and files left, every 5 s), tray icon; drag to move (`bar-position.txt`), Share and – buttons; `--send`, `--add`.
+  - `SendRules` (`control.json`): Stop / Continue, one-time and daily times, safety stop after 3 forced breaks in 60 minutes (`Break`). `Uploader.Waiting` holds the queue, `Uploader.Why` gives the reason and `Mood` for the bar.
+- `source/Bar.cs` (`BarForm`, `App`): progress window, round circle (`Mini`; `Note` = speed and files left, every 5 s), tray icon; drag to move (`bar-position.txt`), Share, –, Stop/Continue and Times buttons (`TimesForm`); `App.Explain` writes the reason line, also "stuck" after 60 s without movement; `--send`, `--add`.
 - `source/Share.cs` (`ShareLink`, `ShareForm`): Share window and the question for new folders. Talks to `share.js` only through files.
 - `source/share.js` (`Share`): runs inside Tele2Drive; looks people up, adds and removes them as view-only members, stops on any Telegram complaint.
 

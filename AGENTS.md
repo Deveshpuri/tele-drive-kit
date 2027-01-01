@@ -8,6 +8,7 @@ For coding assistants that install, check or change this kit for a user. People 
 3. **Copy, never move.** Do not delete originals, and do not tell the user it is safe to delete them.
 4. Never delete messages or channels in Telegram unless the user asked for exactly that.
 5. Do not raise speeds, shorten pauses or retry by hand after `FloodWait`. The limits protect the user's phone number.
+   After a **safety stop** (`Stopped` = `telegram`) do not edit `control.json` or restart the bar to go on. Only the user clicks **Continue**.
 6. Do not queue a folder again while its files are waiting. That uploads second copies.
 7. Do not run `SETUP.cmd` or stop Tele2Drive while something is uploading, unless the user agrees. Cut-off files start again from 0%.
 8. Never commit keys, logs, real file names, phone numbers or paths with a user name.
@@ -20,6 +21,7 @@ For coding assistants that install, check or change this kit for a user. People 
 | Queue, one entry per file (`Rel`, `Size`, `Sent`; `Sent` = 0 means waiting) | `queue.json` in that folder |
 | Log of sends, retries, rests | `retry.log` in that folder |
 | Speed, pauses, amounts sent | `speed.txt`, `pace.txt`, `sent.json` in that folder |
+| Stop, daily times, safety stop (`Stopped`: empty, `you`, `telegram`, `damaged`) | `control.json` in that folder |
 | Untouched copy of the app | `app.asar.original` in that folder |
 | Running transfers (`[]` = none) | `%APPDATA%\tele2drive-public\dados\transfers.json` |
 | App log | `%APPDATA%\tele2drive-public\dados\registro.log` |

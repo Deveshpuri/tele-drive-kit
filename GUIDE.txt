@@ -11,6 +11,8 @@ WHAT YOU GET
 - Share chosen folders with one person, view and download only.
 - Steady sending that slows down when Telegram asks for it or when a lot was
   sent lately, with a planned rest of 8 to 12 minutes about every 3 GB.
+- Safety stop: if Telegram forces 3 breaks within an hour, sending stops by itself.
+- Stop, Continue and Times buttons. The bar says why it is slow, resting or stopped.
 - "Send to > Telegram drive (auto-retry)": keeps trying until the file is really sent.
 
 READ FIRST (the full terms are in TERMS.md)
@@ -74,7 +76,12 @@ HOW TO USE
   and country code > Look up > CHECK THE NAME > Connect > tick folders > Save.
   New folders stay private unless you answer Yes. People are added slowly, at
   most 8 folders a day, to protect your number.
-- To stop retries: right-click the bar's icon near the clock.
+- Stop on the bar: finishes the file on its way, then stops. Waiting files are kept.
+  Continue goes on. Times: stop now and go on at a time, or send only at certain
+  hours every day, for example 23:00 to 07:00. The PC must be on and awake then.
+- "Safety stop": Telegram forced 3 breaks within an hour. Wait, best until the next
+  day, then click Continue.
+- To forget the waiting files: right-click the bar > Forget the waiting files.
 - Deleting a whole top folder on T: keeps its channel on Telegram. Delete the
   channel in Telegram if you want it gone.
 

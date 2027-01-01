@@ -24,6 +24,9 @@ The drive itself is [Tele2Drive](https://github.com/dimzfrantic/Tele2Drive), a f
 - **Move it out of the way:** hold and drag the bar or the circle anywhere. It remembers its place. The **–** button makes it round at once, and it stays round until you click it.
 - **Share folders with one person:** look them up by @username or phone number and tick the folders they may see. They can view and download only. [More below](#share-folders).
 - **Goes easy on Telegram:** steady speed for big files, short pauses, and an automatic slow-down when Telegram asks for one. [The rules](#sending-speed-and-pauses).
+- **Safety stop:** if Telegram forces 3 breaks within an hour, sending stops by itself to protect your number. The waiting files are kept.
+- **Stop, Continue and times:** stop whenever you like, go on at a time you choose, or send only at night. [How](#stop-continue-and-times).
+- **Says why:** the bar tells you when it is slow, resting, stuck or stopped, and why.
 - **Checks twice:** 7 minutes after a file appears on the drive, the bar looks again, and sends it again if it is gone.
 - **Click for the list:** every file with its folder, so you can see which channel it goes to.
 - **Starts with Windows:** the bar and the retry queue. The bar also opens with Tele2Drive and when a transfer starts, stays in front of other windows, and tells you if a Tele2Drive update means `SETUP.cmd` must be run again.
@@ -118,6 +121,8 @@ A normal copy to `T:` also works, but it is **not retried**, and Windows can say
 | See it on my phone | Open the folder's channel in Telegram |
 | Let a friend see one folder | **Share** on the bar → their @username → tick that folder only |
 | Clear the screen | Click **–** on the bar, or drag it away |
+| Stop now and go on tonight | **Times** on the bar → tick **Stop now, and continue by itself at** → 23:00 → **Save** |
+| Send only at night | **Times** → **Every day, send only from** 23:00 to 07:00 → **Save** |
 
 **Real uploads**, measured on one home Wi-Fi during one afternoon:
 
@@ -146,7 +151,7 @@ Many small files take longer per GB. A slow internet connection, other uploads o
 1. Sign in to Windows. Nothing runs before that.
 2. Tele2Drive starts by itself and `T:` comes back when the internet is there.
 3. The bar starts by itself and carries on with the files that were waiting. A file that was cut off starts again from 0%.
-4. Speed limits, rests and the amount already sent are remembered, so a restart does not reset them.
+4. If you had stopped it, it stays stopped. Speed limits, rests and the amount already sent are remembered, so a restart does not reset them.
 
 **Check:** `T:` opens in File Explorer and the bar or circle is on the screen. In one real case the PC was off for about 4 hours, and sending went on within a few minutes of starting it.
 
@@ -158,9 +163,13 @@ Sending one file:
 
 ![Sending](images/bar-sending.png)
 
-It shrinks to a circle after a few seconds; click the circle to open it. It shows the percent, the speed and how many files are left. The two small lines change every 5 seconds, so they are easy to read. While it rests it says "waiting", and a tick means done:
+It shrinks to a circle after a few seconds; click the circle to open it. It shows the percent, the speed and how many files are left. The two small lines change every 5 seconds, so they are easy to read. From left to right: normal, slow, resting, stopped, safety stop, done:
 
 ![Circle](images/bubble.png)
+
+The line with the dot says how it goes. Green is normal, yellow is slow, resting, stuck or stopped, and red is the safety stop:
+
+![Slow, resting, stuck, stopped and safety stop](images/bar-states.png)
 
 Click the bar to open the list of files, and click again to close it. Right-click it for the menu, which also puts the bar back in its corner:
 
@@ -171,6 +180,24 @@ Finished:
 ![Sent](images/bar-done.png)
 
 Downloads under 8 MB are not shown. Tele2Drive sends two files at a time, so the file count can grow while copying.
+
+### Stop, Continue and times
+
+- **Stop** on the bar stops sending. A file that is on its way is finished first, so nothing is cut off. The waiting files are kept, also after a restart of the PC.
+- **Continue** goes on. Outside your daily times it sends until the next start time, and then the times count again.
+- **Times** opens this window:
+
+![Times window](images/times.png)
+
+| Choice | What it does |
+|---|---|
+| Stop now, and continue by itself at | One time only, at the next time the clock shows this |
+| Every day, send only from ... to | For example only at night. Outside these times files wait |
+| After a safety stop | Wait for you (the normal choice), or go on by itself after 3, 6, 12 or 24 hours |
+
+The safety stop comes when Telegram forces 3 ten-minute breaks within an hour. Waiting at least 6 hours is safer; if you click **Continue** earlier, the bar asks first. Stop and the times work only for files sent with **Send to → Telegram drive (auto-retry)**, not for a normal copy to `T:`.
+
+The PC must be on and awake at the times you choose.
 
 ### Sending speed and pauses
 
@@ -183,6 +210,7 @@ Telegram answers "wait a few seconds" (`FloodWait`) when file pieces arrive too 
 | 15 minutes of sending without a complaint | 0.1 MB/s faster, up to 2.8 |
 | Telegram complains | 0.2 MB/s slower (never under 0.7), then below the speed that got the complaint for 2 hours. One file at a time for 15 minutes, with a 4–10 second pause after every 4–7 files |
 | A second complaint within those 15 minutes | 10 minute break |
+| 3 of those breaks within an hour | [Safety stop](#stop-continue-and-times): nothing more is sent until you click **Continue**, or the time you chose |
 | 3 complaints in an hour | No faster than 1.3 MB/s for an hour |
 | 2.5–3.5 GB sent without a longer pause | Planned rest of 8–12 minutes |
 | Every 10–20 files | 1–10 second pause |
@@ -244,9 +272,12 @@ Open the channel in the Telegram app. Files under about 1.9 GB are one piece (MP
 | No progress bar | Run `Tele2DriveBar.exe` in the `Tele2Drive-Bar` folder of your user folder |
 | Bar stays empty after a Tele2Drive update | Quit Tele2Drive and run `SETUP.cmd` again. A newer version may not be supported; setup then changes nothing |
 | "Telegram asked to slow down" | Nothing. The bar waits and goes on by itself |
+| "Safety stop" | Wait, best until the next day, then click **Continue** |
+| "Stuck: nothing moved" | Check the internet. The bar tries again by itself |
+| "Outside your sending time" | It starts at the time you set. Click **Continue** to send now |
 | The bar covers something | Hold and drag it away, or click **–** |
 | A phone number is not found | They may not use Telegram, or hide their number. Use their @username |
-| Stop the retries | Right-click the bar's icon near the clock |
+| Forget the waiting files | Right-click the bar → **Forget the waiting files (empty the queue)** |
 | Lost laptop | Telegram → Settings → Devices → end that session |
 
 ## Update the kit

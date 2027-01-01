@@ -17,6 +17,79 @@ public class Job
     public long Sent; // when it first showed up on the drive (ticks); 0 = still to be sent
 }
 
+// What may be sent now: the Stop button, the daily times and the safety stop. Kept in control.json.
+public class SendRules
+{
+    public const int ForcedLimit = 3, ForcedMinutes = 60;
+    public string Stopped = ""; // "" = sending, "you" = the Stop button, "telegram" = the safety stop, "damaged" = unreadable file
+    public long StoppedAt, ResumeAt;      // ResumeAt: carry on by itself then; 0 = wait for Continue
+    public List<long> Forced = new List<long>(); // the forced breaks of the last hour
+    public bool Daily;                    // send only between From and To (minutes after midnight)
+    public int From = 23 * 60, To = 7 * 60;
+    public long IgnoreTimesUntil;         // Continue was clicked outside the daily times
+    public int AfterHours;                // after a safety stop: carry on after this many hours, 0 = wait for Continue
+
+    public static string Clock(int minutes) { return (minutes / 60).ToString("00") + ":" + (minutes % 60).ToString("00"); }
+
+    // the next time the clock shows this
+    public static DateTime Next(DateTime now, int minutes)
+    {
+        DateTime t = now.Date.AddMinutes(minutes);
+        return t > now ? t : now.Date.AddDays(1).AddMinutes(minutes);
+    }
+
+    public bool InTimes(DateTime now)
+    {
+        if (!Daily || From == To || now.Ticks < IgnoreTimesUntil) return true;
+        int m = now.Hour * 60 + now.Minute;
+        return From < To ? m >= From && m < To : m >= From || m < To;
+    }
+
+    public bool IsStopped(DateTime now) { return Stopped != "" && (ResumeAt == 0 || now.Ticks < ResumeAt); }
+
+    // Why nothing may be sent now, or null.
+    public string Why(DateTime now)
+    {
+        if (IsStopped(now))
+            return Stopped == "telegram" ? "Safety stop: Telegram forced " + ForcedLimit + " breaks in an hour"
+                : Stopped == "damaged" ? "Stopped: the saved settings could not be read" : "Stopped by you";
+        return InTimes(now) ? null : "Outside your sending time, " + Clock(From) + " to " + Clock(To);
+    }
+
+    public string Then(DateTime now)
+    {
+        if (!IsStopped(now)) return "continues at " + Clock(From);
+        if (ResumeAt == 0) return "click Continue to go on";
+        DateTime t = new DateTime(ResumeAt);
+        return "continues " + (t.Date == now.Date ? "" : t.Date == now.Date.AddDays(1) ? "tomorrow " : t.ToString("d MMM ")) + "at " + t.ToString("HH:mm");
+    }
+
+    public void Stop(DateTime now) { Stopped = "you"; StoppedAt = now.Ticks; ResumeAt = IgnoreTimesUntil = 0; }
+
+    public void Continue(DateTime now)
+    {
+        Stopped = "";
+        ResumeAt = 0;
+        Forced.Clear();
+        if (!InTimes(now)) IgnoreTimesUntil = Next(now, From).Ticks; // from then on the daily times count again
+    }
+
+    // A forced break. True = that was one too many, and sending is stopped now.
+    public bool Break(DateTime now)
+    {
+        Forced.RemoveAll(delegate(long t) { return t > now.Ticks || now.Ticks - t >= TimeSpan.FromMinutes(ForcedMinutes).Ticks; });
+        Forced.Add(now.Ticks);
+        if (Forced.Count < ForcedLimit || IsStopped(now)) return false;
+        Stopped = "telegram";
+        StoppedAt = now.Ticks;
+        ResumeAt = AfterHours > 0 ? now.AddHours(AfterHours).Ticks : 0;
+        Forced.Clear();
+        return true;
+    }
+}
+
+public enum Mood { Normal, Slow, Resting, Stopped, Safety }
+
 public class Uploader
 {
     public const string Drive = "T:\\";
@@ -49,6 +122,120 @@ public class Uploader
         }
     }
     public void Clear() { clear = true; }
+    public long BytesLeft { get { lock (gate) { long n = 0; foreach (Job j in jobs) if (j.Sent == 0) n += j.Size; return n; } } }
+
+    // ---- Stop, Continue and the daily times ----
+    static readonly string ControlFile = Path.Combine(Home, "control.json");
+    SendRules control = new SendRules();
+    volatile bool sending; // a file is on its way; it is never cut off
+    bool pausing;
+    string alarm;
+
+    void LoadControl()
+    {
+        if (!File.Exists(ControlFile)) return;
+        try
+        {
+            control = json.Deserialize<SendRules>(File.ReadAllText(ControlFile, Encoding.UTF8));
+            if (control == null) throw new InvalidDataException("empty");
+            if (control.Forced == null) control.Forced = new List<long>();
+            if (control.Stopped == null) control.Stopped = "";
+        }
+        catch (Exception e)
+        {
+            // it may have said "stopped", so do not guess
+            control = new SendRules();
+            control.Stopped = "damaged";
+            Log("could not read control.json, waiting for Continue: " + e.Message);
+        }
+    }
+
+    void SaveControl()
+    {
+        try
+        {
+            string tmp = ControlFile + ".tmp";
+            lock (gate)
+            {
+                File.WriteAllText(tmp, json.Serialize(control), Encoding.UTF8);
+                if (File.Exists(ControlFile)) File.Replace(tmp, ControlFile, null); else File.Move(tmp, ControlFile);
+            }
+        }
+        catch (IOException e) { Log("could not save control.json: " + e.Message); }
+        catch (UnauthorizedAccessException e) { Log("could not save control.json: " + e.Message); }
+    }
+
+    string Held() { lock (gate) return control.Why(DateTime.Now); }
+    public bool IsHeld { get { return Held() != null; } }
+    public string Then { get { lock (gate) return control.Then(DateTime.Now); } }
+    public string Times { get { lock (gate) return control.Daily ? SendRules.Clock(control.From) + " to " + SendRules.Clock(control.To) : ""; } }
+
+    // true = a safety stop less than 6 hours ago: worth a question before going on
+    public bool FreshSafetyStop
+    {
+        get { lock (gate) return control.Stopped == "telegram" && control.IsStopped(DateTime.Now) && DateTime.Now.Ticks - control.StoppedAt < TimeSpan.FromHours(6).Ticks; }
+    }
+
+    public SendRules Settings { get { lock (gate) return json.Deserialize<SendRules>(json.Serialize(control)); } }
+
+    public void Stop()
+    {
+        lock (gate) control.Stop(DateTime.Now);
+        SaveControl();
+        Log("stopped by you");
+    }
+
+    public void Continue()
+    {
+        lock (gate) control.Continue(DateTime.Now);
+        SaveControl();
+        Log("continued by you");
+    }
+
+    // resumeAt: -1 = no time to carry on by itself, else minutes after midnight (and stop now, if not stopped yet)
+    public void SetTimes(bool daily, int from, int to, int afterHours, int resumeAt)
+    {
+        DateTime now = DateTime.Now;
+        lock (gate)
+        {
+            if (daily != control.Daily || from != control.From || to != control.To) control.IgnoreTimesUntil = 0;
+            control.Daily = daily; control.From = from; control.To = to; control.AfterHours = afterHours;
+            bool stopped = control.IsStopped(now);
+            if (resumeAt < 0) { if (stopped) control.ResumeAt = 0; }
+            else
+            {
+                if (!stopped) control.Stop(now);
+                DateTime old = new DateTime(control.ResumeAt);
+                if (control.ResumeAt == 0 || old.Hour * 60 + old.Minute != resumeAt) control.ResumeAt = SendRules.Next(now, resumeAt).Ticks;
+            }
+        }
+        SaveControl();
+        Log("times set: " + (daily ? "daily " + Times : "no daily times") + (IsHeld ? ", " + Then : ""));
+    }
+
+    // One short line for the bar: why it is slow, resting or stopped.
+    public string Why(out Mood mood)
+    {
+        lock (gate)
+        {
+            DateTime now = DateTime.Now;
+            string held = control.Why(now);
+            if (held != null)
+            {
+                mood = control.Stopped == "telegram" && control.IsStopped(now) ? Mood.Safety : Mood.Stopped;
+                return sending ? "Stopping after this file" : held;
+            }
+            if (pausing) { mood = Mood.Resting; return status; }
+            mood = Mood.Slow;
+            if (Gentle) return "Slow until " + gentleUntil.ToString("HH:mm") + ": Telegram asked to slow down";
+            if (now < oneByOneUntil) return "Careful until " + oneByOneUntil.ToString("HH:mm") + ": an upload did not finish";
+            mood = Mood.Normal;
+            return "";
+        }
+    }
+
+    // The message for a safety stop, once.
+    public string TakeAlarm() { lock (gate) { string a = alarm; alarm = null; return a; } }
 
     // Writes a request for the running bar; safe to call from a second copy of the program.
     public static void Request(string destFolder, IEnumerable<string> sources)
@@ -66,6 +253,7 @@ public class Uploader
     {
         Load();
         LoadPace();
+        LoadControl();
         Thread t = new Thread(Loop);
         t.IsBackground = true;
         t.Start();
@@ -255,15 +443,19 @@ public class Uploader
         }
     }
 
-    // Waits, but keeps taking new requests and listening for "clear".
+    // Waits, but keeps taking new requests and listening for "clear" and Stop.
     void Pause(int seconds, string why)
     {
-        for (int s = seconds; s > 0 && !clear; s--)
+        try
         {
-            Say(why + "  (next try in " + s + " s)");
-            TakeRequests();
-            Thread.Sleep(1000);
+            for (int s = seconds; s > 0 && !clear && Held() == null; s--)
+            {
+                lock (gate) { status = why + ": " + s / 60 + ":" + (s % 60).ToString("00"); pausing = true; }
+                TakeRequests();
+                Thread.Sleep(1000);
+            }
         }
+        finally { lock (gate) pausing = false; }
     }
 
     // ---- going easy on Telegram, so the account is not limited ----
@@ -399,15 +591,34 @@ public class Uploader
         catch (IOException) { return false; }
     }
 
+    // Seconds to stop for when Telegram complained since the last look, else -1.
+    int Complaint()
+    {
+        if (!FloodIn(Path.Combine(Data, "registro.log"), ref logSeen)) return -1;
+        int stop = SlowDown();
+        SavePace();
+        Log("Telegram asked to slow down" + (stop > 0 ? " again: 10 minute break, then" : ":") + " one file at a time with short pauses for " + GentleMinutes + " minutes");
+        if (stop == 0) return 0;
+        bool safety;
+        lock (gate)
+        {
+            safety = control.Break(DateTime.Now);
+            if (safety) alarm = "Telegram forced " + SendRules.ForcedLimit + " breaks in an hour, so sending is stopped to protect your number. The waiting files are kept; " + control.Then(DateTime.Now) + ".";
+        }
+        SaveControl();
+        if (safety) Log("safety stop: " + SendRules.ForcedLimit + " forced breaks in an hour, " + Then);
+        return stop;
+    }
+
     // true = took a break, so look at everything again
     bool TookBreak()
     {
-        if (FloodIn(Path.Combine(Data, "registro.log"), ref logSeen))
+        int stop = Complaint();
+        if (stop >= 0)
         {
-            int stop = SlowDown();
-            SavePace();
-            Log("Telegram asked to slow down" + (stop > 0 ? " again: 10 minute break, then" : ":") + " one file at a time with short pauses for " + GentleMinutes + " minutes");
-            Pause(stop, "Telegram asked to slow down");
+            int count;
+            lock (gate) count = control.Forced.Count;
+            Pause(stop, "Telegram asked to slow down (" + count + " of " + SendRules.ForcedLimit + ")");
             return true;
         }
         int left = (int)Math.Ceiling((stopUntil - DateTime.Now).TotalSeconds);
@@ -456,8 +667,31 @@ public class Uploader
         while (true)
         {
             try { Step(); }
-            catch (Exception e) { Log("problem: " + e.Message); Thread.Sleep(5000); }
+            catch (Exception e) { Log("problem: " + e.Message); sending = false; Thread.Sleep(5000); }
+            finally { sending = false; }
         }
+    }
+
+    string heldFor;
+
+    // true = nothing may be sent now
+    bool Waiting()
+    {
+        bool over;
+        lock (gate)
+        {
+            over = control.Stopped != "" && !control.IsStopped(DateTime.Now);
+            if (over) control.Continue(DateTime.Now);
+            if (over) control.IgnoreTimesUntil = 0; // only a click ignores the daily times
+        }
+        if (over) { SaveControl(); Log("the stop is over"); }
+        string held = Held();
+        if (held != heldFor && held != null) Log("not sending: " + held + ", " + Then);
+        heldFor = held;
+        if (held == null) return false;
+        Complaint(); // about the last file: count it now, not hours later
+        Thread.Sleep(1000);
+        return true;
     }
 
     string backFor; // the file the last "last upload was at" line was written for
@@ -470,6 +704,7 @@ public class Uploader
         Job job;
         lock (gate) job = jobs.Find(delegate(Job j) { return j.Sent == 0; });
         if (job == null) { Say(""); Thread.Sleep(1000); return; }
+        if (Waiting()) return;
 
         if (SentSize(job.Rel) == job.Size) { Sent(job); return; }
         if (!File.Exists(job.Src)) { Finish(job, "GIVEN UP, the original is no longer on the PC (" + job.Src + ")"); return; }
@@ -491,6 +726,8 @@ public class Uploader
         string back = job.Rel == backFor ? null : Gap();
         if (back != null) { backFor = job.Rel; Log(back); }
 
+        if (Held() != null) return; // stopped meanwhile
+        sending = true;
         List<Job> batch = Batch(job);
         string[] errors = new string[batch.Count];
         List<Thread> copies = new List<Thread>();
@@ -533,6 +770,7 @@ public class Uploader
             quiet = batch.Exists(delegate(Job j) { return Transferring(Path.GetFileName(j.Rel)); }) ? 0 : quiet + 2;
             Thread.Sleep(2000);
         }
+        sending = false;
         int[] waits = { 15, 30, 60, 120, 300 };
         int tries = 1;
         foreach (Job j in batch) { Log("not on the drive yet, will try again: " + j.Rel); tries = Math.Max(tries, j.Tries); }

@@ -29,12 +29,14 @@ class View
     public List<Item> Items = new List<Item>();
     public bool Expanded;
     public int Scroll, Step;
+    public string Why = "", Times = ""; // the line that says how it goes, and the daily times
+    public Mood Mood;
 }
 
 class BarForm : Form
 {
-    public const int Head = 76, Row = 44, More = 20, BarWidth = 340, MaxRows = 7;
-    public static readonly Color Blue = Color.FromArgb(56, 161, 235), Green = Color.FromArgb(74, 214, 130), Red = Color.FromArgb(232, 90, 90);
+    public const int Head = 122, Row = 44, More = 20, BarWidth = 340, MaxRows = 7;
+    public static readonly Color Blue = Color.FromArgb(56, 161, 235), Green = Color.FromArgb(74, 214, 130), Red = Color.FromArgb(232, 90, 90), Amber = Color.FromArgb(240, 180, 70);
     public View Data = new View();
     // After a few seconds the bar shrinks to a round bubble with the percentage, speed and files left; a click opens it.
     public const int Bubble = 72, OpenSeconds = 6;
@@ -45,13 +47,19 @@ class BarForm : Form
     public const int NoteSeconds = 5;
     string noteSpeed = "", noteLeft = "";
     DateTime noteAt;
+    bool noteMoving;
+    string noteWord = "";
+    bool Stopped { get { return Data.Mood == Mood.Stopped || Data.Mood == Mood.Safety; } }
 
     public void Note(long speed, int left, bool moving, DateTime now)
     {
-        bool was = noteSpeed != "" && noteSpeed != "waiting";
-        if (moving == was && Math.Abs((now - noteAt).TotalSeconds) < NoteSeconds) return;
+        string word = moving ? "" : left <= 0 ? "" : Stopped ? "stopped" : Data.Mood == Mood.Resting ? "resting" : "waiting";
+        bool same = moving == noteMoving && word == noteWord;
+        noteMoving = moving;
+        noteWord = word;
+        if (same && Math.Abs((now - noteAt).TotalSeconds) < NoteSeconds) return;
         noteAt = now;
-        noteSpeed = !moving ? (left > 0 ? "waiting" : "") : (speed / 1048576.0).ToString("0.0") + " MB/s";
+        noteSpeed = !moving ? word : (speed / 1048576.0).ToString("0.0") + " MB/s";
         noteLeft = left > 0 ? left + " left" : "";
     }
 
@@ -143,6 +151,11 @@ class BarForm : Form
     public new MethodInvoker Menu; // right click
     public MethodInvoker Share;    // the "Share" button
 
+    public MethodInvoker StopOrGo; // the "Stop" / "Continue" button
+    public MethodInvoker SetTimes; // the "Times" button
+
+    Rectangle StopButton { get { return new Rectangle(12, WantedHeight - Head + 96, 76, 20); } }
+    Rectangle TimesButton { get { return new Rectangle(94, WantedHeight - Head + 96, 56, 20); } }
     Rectangle ShareButton { get { return new Rectangle(BarWidth - 110, WantedHeight - Head + 4, 50, 20); } }
     Rectangle RoundButton { get { return new Rectangle(BarWidth - 56, WantedHeight - Head + 4, 24, 20); } }
     bool keepRound; // made round by hand: only a click opens it again
@@ -225,8 +238,10 @@ class BarForm : Form
         using (Font small = new Font("Segoe UI", 6.75f))
         {
             TextFormatFlags middle = TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding;
-            bool notes = Data.Color == Blue && noteSpeed != "";
-            TextRenderer.DrawText(g, text, bold, new Rectangle(0, notes ? 14 : 0, Bubble, notes ? 16 : Bubble), Color.White, middle);
+            bool notes = (Data.Color == Blue || Data.Color == Amber || Stopped) && noteSpeed != "";
+            if (Stopped && noteSpeed == "stopped")
+                using (SolidBrush white = new SolidBrush(Color.White)) { g.FillRectangle(white, Bubble / 2 - 5, 16, 4, 12); g.FillRectangle(white, Bubble / 2 + 1, 16, 4, 12); }
+            else TextRenderer.DrawText(g, text, bold, new Rectangle(0, notes ? 14 : 0, Bubble, notes ? 16 : Bubble), Color.White, middle);
             if (!notes) return;
             TextRenderer.DrawText(g, noteSpeed, small, new Rectangle(0, 31, Bubble, 12), Color.FromArgb(120, 190, 245), middle);
             TextRenderer.DrawText(g, noteLeft, small, new Rectangle(0, 43, Bubble, 12), Color.FromArgb(190, 200, 212), middle);
@@ -245,6 +260,8 @@ class BarForm : Form
         if (e.Button == MouseButtons.Right && Menu != null) Menu();
         if (e.Button != MouseButtons.Left || !Release()) return;
         if (!Mini && Share != null && ShareButton.Contains(e.Location)) { Share(); return; }
+        if (!Mini && StopOrGo != null && StopButton.Contains(e.Location)) { StopOrGo(); return; }
+        if (!Mini && SetTimes != null && TimesButton.Contains(e.Location)) { SetTimes(); return; }
         if (!Mini && RoundButton.Contains(e.Location)) { MakeRound(); return; }
         if (Mini) { keepRound = false; Open(); return; }
         if ((DateTime.Now - openedAt).TotalMilliseconds < 300) return; // the click that opened the bubble
@@ -322,7 +339,113 @@ class BarForm : Form
             Write(g, Data.Folder, small, link, 10, h + 25, BarWidth - 20, false);
             Progress(g, h + 46, 7, Data.Fraction, Data.Color);
             Write(g, Data.Detail, small, grey, 10, h + 56, BarWidth - 20, false);
+            Color tone = Data.Mood == Mood.Safety ? Color.FromArgb(255, 130, 130) : Data.Mood == Mood.Normal ? Green : Amber;
+            Write(g, "● " + Data.Why, small, tone, 10, h + 75, BarWidth - 20, false);
+            using (SolidBrush back = new SolidBrush(Stopped ? Color.FromArgb(38, 120, 72) : Color.FromArgb(140, 52, 52))) g.FillRectangle(back, StopButton);
+            using (SolidBrush back = new SolidBrush(Color.FromArgb(52, 66, 82))) g.FillRectangle(back, TimesButton);
+            TextFormatFlags middle = TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter;
+            TextRenderer.DrawText(g, Stopped ? "Continue" : "Stop", small, StopButton, Color.White, middle);
+            TextRenderer.DrawText(g, "Times", small, TimesButton, Color.White, middle);
+            if (Data.Times != "") Write(g, "Daily " + Data.Times, small, grey, 158, h + 98, BarWidth - 168, false);
         }
+    }
+}
+
+// Stop now and go on later, daily sending times, and what to do after a safety stop.
+class TimesForm : Form
+{
+    static readonly int[] Hours = { 0, 3, 6, 12, 24 };
+    public readonly CheckBox Once = new CheckBox(), Daily = new CheckBox();
+    public readonly DateTimePicker At = Clock(), From = Clock(), To = Clock();
+    public readonly ComboBox After = new ComboBox();
+    readonly Uploader uploader;
+
+    static DateTimePicker Clock()
+    {
+        DateTimePicker p = new DateTimePicker();
+        p.Format = DateTimePickerFormat.Custom;
+        p.CustomFormat = "HH:mm";
+        p.ShowUpDown = true;
+        p.Width = 64;
+        return p;
+    }
+
+    static void Set(DateTimePicker p, int minutes) { p.Value = DateTime.Today.AddMinutes(minutes); }
+    static int Get(DateTimePicker p) { return p.Value.Hour * 60 + p.Value.Minute; }
+
+    void Put(Control c, int x, int y) { c.Location = new Point(x, y); Controls.Add(c); }
+
+    void Words(string text, int x, int y, int width, int height)
+    {
+        Label l = new Label();
+        l.Text = text;
+        l.Width = width;
+        l.Height = height;
+        Put(l, x, y);
+    }
+
+    public TimesForm(Uploader from)
+    {
+        uploader = from;
+        Text = "Telegram drive: times";
+        Font = new Font("Segoe UI", 9f);
+        FormBorderStyle = FormBorderStyle.FixedDialog;
+        MaximizeBox = MinimizeBox = false;
+        StartPosition = FormStartPosition.CenterScreen;
+        TopMost = true;
+        AutoScaleMode = AutoScaleMode.None;
+        ClientSize = new Size(400, 262);
+
+        SendRules now = uploader.Settings;
+        Once.Text = "Stop now, and continue by itself at";
+        Once.Width = 232;
+        Put(Once, 14, 14);
+        Put(At, 250, 13);
+        Daily.Text = "Every day, send only from";
+        Daily.Width = 180;
+        Put(Daily, 14, 56);
+        Put(From, 196, 55);
+        Words("to", 268, 58, 20, 20);
+        Put(To, 292, 55);
+        Words("A file that is being sent is always finished first. The PC must be on and awake at these times.", 14, 88, 372, 36);
+        Words("After a safety stop (Telegram forced 3 breaks in an hour):", 14, 136, 372, 20);
+        After.DropDownStyle = ComboBoxStyle.DropDownList;
+        After.Width = 240;
+        foreach (int h in Hours) After.Items.Add(h == 0 ? "Wait until I click Continue" : "Continue by itself after " + h + " hours");
+        Put(After, 14, 160);
+
+        DateTime resume = new DateTime(now.ResumeAt);
+        Once.Checked = now.ResumeAt != 0 && now.IsStopped(DateTime.Now);
+        Set(At, Once.Checked ? resume.Hour * 60 + resume.Minute : 23 * 60);
+        Daily.Checked = now.Daily;
+        Set(From, now.From);
+        Set(To, now.To);
+        After.SelectedIndex = Math.Max(0, Array.IndexOf(Hours, now.AfterHours));
+        At.ValueChanged += delegate { Once.Checked = true; };
+        From.ValueChanged += delegate { Daily.Checked = true; };
+        To.ValueChanged += delegate { Daily.Checked = true; };
+
+        Button save = new Button(), cancel = new Button();
+        save.Text = "Save";
+        cancel.Text = "Cancel";
+        save.Size = cancel.Size = new Size(86, 28);
+        Put(save, 206, 218);
+        Put(cancel, 300, 218);
+        save.Click += delegate { if (Save()) Close(); };
+        cancel.Click += delegate { Close(); };
+        AcceptButton = save;
+        CancelButton = cancel;
+    }
+
+    public bool Save()
+    {
+        if (Daily.Checked && Get(From) == Get(To))
+        {
+            MessageBox.Show(this, "The two daily times are the same. Choose a start and an end.", Text);
+            return false;
+        }
+        uploader.SetTimes(Daily.Checked, Get(From), Get(To), Hours[After.SelectedIndex], Once.Checked ? Get(At) : -1);
+        return true;
     }
 }
 
@@ -346,8 +469,11 @@ class App : ApplicationContext
     {
         ContextMenu menu = new ContextMenu();
         menu.MenuItems.Add("Share folders...", delegate { OpenShare(); });
+        MenuItem stop = menu.MenuItems.Add("Stop sending", delegate { StopOrGo(); });
+        menu.MenuItems.Add("Times...", delegate { OpenTimes(); });
+        menu.Popup += delegate { stop.Text = uploader.IsHeld ? "Continue sending" : "Stop sending"; };
         menu.MenuItems.Add("Move the bar back to the corner", delegate { form.ResetPlace(); });
-        menu.MenuItems.Add("Stop retrying (empty the queue)", delegate { uploader.Clear(); });
+        menu.MenuItems.Add("Forget the waiting files (empty the queue)", delegate { uploader.Clear(); });
         menu.MenuItems.Add("Close progress bar", delegate { tray.Visible = false; Application.Exit(); });
         uploader.Start();
         tray.Icon = SystemIcons.Information;
@@ -357,6 +483,8 @@ class App : ApplicationContext
         // the icon knows how to open its menu so that it also closes again; this window never takes focus
         System.Reflection.MethodInfo open = typeof(NotifyIcon).GetMethod("ShowContextMenu", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
         form.Share = OpenShare;
+        form.StopOrGo = StopOrGo;
+        form.SetTimes = OpenTimes;
         if (open != null) form.Menu = delegate { open.Invoke(tray, null); };
         timer.Interval = 600;
         // one bad reading must not stop the bar
@@ -372,6 +500,69 @@ class App : ApplicationContext
         if (shareForm == null || shareForm.IsDisposed) shareForm = new ShareForm(ShareLink.DefaultData);
         shareForm.Show();
         shareForm.Activate();
+    }
+
+    TimesForm timesForm;
+
+    void OpenTimes()
+    {
+        if (timesForm == null || timesForm.IsDisposed) timesForm = new TimesForm(uploader);
+        timesForm.Show();
+        timesForm.Activate();
+    }
+
+    void StopOrGo()
+    {
+        if (!uploader.IsHeld) { uploader.Stop(); return; }
+        if (uploader.FreshSafetyStop)
+            using (Form front = new Form()) // only there to keep the question in front
+            {
+                front.TopMost = true;
+                if (MessageBox.Show(front, "Telegram forced 3 breaks in an hour. Going on too early can get your number limited.\n\nWaiting at least 6 hours is safer. Continue now?",
+                    "Telegram drive", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+            }
+        uploader.Continue();
+    }
+
+    long movedBefore;
+    DateTime movedAt;
+    string limit = "";
+
+    // How it goes, for the line on the bar.
+    void Explain(View v, bool active, DateTime now)
+    {
+        if (ticks % 20 == 4) limit = SpeedLimit();
+        Mood mood;
+        string why = uploader.Why(out mood);
+        long moved = 0;
+        foreach (Item t in batch) moved += t.Done;
+        if (!active || moved != movedBefore || movedAt == DateTime.MinValue) movedAt = now;
+        movedBefore = moved;
+        int stuck = (int)(now - movedAt).TotalSeconds;
+        if (stuck >= 60 && mood < Mood.Resting)
+        {
+            mood = Mood.Slow;
+            why = "Stuck: nothing moved for " + (stuck < 120 ? stuck + " s" : stuck / 60 + " min") + ", trying again by itself";
+        }
+        if (why == "") why = active || uploader.Count > 0 ? "Going normally" + (limit == "" ? "" : ", big files up to " + limit + " MB/s") : "Nothing waiting";
+        v.Why = why;
+        v.Mood = mood;
+        v.Times = uploader.Times;
+        if (mood == Mood.Safety && !active) { v.Color = BarForm.Red; v.Fraction = 1; }
+        else if (mood != Mood.Normal && v.Color == BarForm.Blue) v.Color = BarForm.Amber;
+        string alarm = uploader.TakeAlarm();
+        if (alarm != null) { tray.ShowBalloonTip(20000, "Sending is stopped", alarm, ToolTipIcon.Warning); form.Open(); }
+    }
+
+    static string SpeedLimit()
+    {
+        try
+        {
+            double d;
+            string first = File.ReadAllText(Path.Combine(Uploader.Home, "speed.txt")).Split(',')[0];
+            return double.TryParse(first, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out d) ? d.ToString("0.0") : "";
+        }
+        catch (IOException) { return ""; }
     }
 
     string lastError;
@@ -646,9 +837,9 @@ class App : ApplicationContext
             // nothing is moving right now, but files are still waiting to be sent
             View v = form.Data;
             v.Items = batch;
-            v.Title = "… " + Count(queued, "file") + " waiting to send";
+            v.Title = (uploader.IsHeld ? "Stopped, " : "… ") + Count(queued, "file") + (uploader.IsHeld ? " left" : " waiting to send");
             v.Folder = "To: " + uploader.NextFolder;
-            v.Detail = uploader.Status;
+            v.Detail = Size(uploader.BytesLeft) + " left" + (uploader.IsHeld ? ", " + uploader.Then : "");
             v.Fraction = 0;
             v.Color = BarForm.Blue;
         }
@@ -657,6 +848,7 @@ class App : ApplicationContext
             Describe(form.Data, now);
             if (queued > 1) form.Data.Detail += "   " + (queued - 1) + " queued";
         }
+        Explain(form.Data, active, now);
         form.Note(lastSpeed, Math.Max(queued, batch.FindAll(delegate(Item x) { return x.Active; }).Count), active, now);
         form.Data.Step = ticks;
         form.Place();
