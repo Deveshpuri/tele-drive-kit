@@ -292,7 +292,7 @@ public class Uploader
 
     void SavePace()
     {
-        try { File.WriteAllText(PaceFile, lastSent.Ticks + "," + gentleUntil.Ticks + "," + oneByOneUntil.Ticks + "," + stopUntil.Ticks); }
+        try { File.WriteAllText(PaceFile, lastSent.Ticks + "," + gentleUntil.Ticks + "," + oneByOneUntil.Ticks + "," + stopUntil.Ticks + "," + sinceRest); }
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }
     }
@@ -309,6 +309,7 @@ public class Uploader
                 if (d[i] > DateTime.Now.AddMinutes(30)) return; // the clock was changed
             }
             lastSent = d[0]; gentleUntil = d[1]; oneByOneUntil = d[2]; stopUntil = d[3];
+            if (p.Length > 4) sinceRest = Math.Max(0, long.Parse(p[4]));
             if (Gentle) pauseAfter = random.Next(4, 8);
         }
         catch (Exception) { } // no file yet, or a damaged one: start fresh
@@ -328,6 +329,7 @@ public class Uploader
     int SlowDown()
     {
         int stop = Gentle ? 600 : 0;
+        if (stop > 0) sinceRest = 0;
         stopUntil = DateTime.Now.AddSeconds(stop);
         gentleUntil = stopUntil.AddMinutes(GentleMinutes);
         if (gentleUntil > oneByOneUntil) oneByOneUntil = gentleUntil;
@@ -356,6 +358,21 @@ public class Uploader
             return Gentle ? random.Next(4, 11) : random.Next(1, 11);
         }
         return 0;
+    }
+
+    // Planned rest: 8 to 12 minutes after every 2.5 to 3.5 GB, before Telegram has to ask.
+    long sinceRest, restAfter = random.Next(2560, 3585) * 1048576L;
+
+    // Before each send: minutes to rest now, or 0.
+    int PlannedRest()
+    {
+        if (lastSent != DateTime.MinValue && (DateTime.Now - lastSent).TotalMinutes >= 8) sinceRest = 0; // it was quiet anyway
+        if (sinceRest < restAfter) return 0;
+        sinceRest = 0;
+        restAfter = random.Next(2560, 3585) * 1048576L;
+        int minutes = random.Next(8, 13);
+        stopUntil = DateTime.Now.AddMinutes(minutes);
+        return minutes;
     }
 
     void CountSent() { lastSent = DateTime.Now; sentTimes.Add(lastSent); sincePause++; SavePace(); }
@@ -397,7 +414,16 @@ public class Uploader
         if (left > 0)
         {
             Log("finishing the break from before: " + left + " s");
-            Pause(left, "Telegram asked to slow down");
+            Pause(left, "Resting for Telegram");
+            return true;
+        }
+        long sent = sinceRest;
+        int minutes = PlannedRest();
+        if (minutes > 0)
+        {
+            SavePace();
+            Log("planned rest: " + minutes + " minutes after " + (sent / 1073741824.0).ToString("0.0") + " GB");
+            Pause(minutes * 60, "Planned rest for Telegram");
             return true;
         }
         int rest = Rest();
@@ -500,7 +526,7 @@ public class Uploader
             foreach (Job j in batch.ToArray())
             {
                 long size;
-                if (there.TryGetValue("/" + j.Rel, out size) && size == j.Size) { Sent(j); CountSent(); batch.Remove(j); }
+                if (there.TryGetValue("/" + j.Rel, out size) && size == j.Size) { Sent(j); sinceRest += j.Size; CountSent(); batch.Remove(j); }
             }
             if (batch.Count == 0) return;
             if (!AppRunning()) break;

@@ -105,16 +105,28 @@ Telegram answers "wait a few seconds" (`FloodWait`) when file pieces arrive too 
 | Files under 20 MB | Two at a time, no speed limit |
 | Files of 20 MB or more | One at a time, starting at 1.5 MB/s |
 | 15 minutes of sending without a complaint | 0.1 MB/s faster, up to 2.8 |
-| Telegram complains | 0.2 MB/s slower (never under 1.0), then below the speed that got the complaint for 2 hours. One file at a time for 15 minutes, with a 4–10 second pause after every 4–7 files |
+| Telegram complains | 0.2 MB/s slower (never under 0.7), then below the speed that got the complaint for 2 hours. One file at a time for 15 minutes, with a 4–10 second pause after every 4–7 files |
 | A second complaint within those 15 minutes | 10 minute break |
 | 3 complaints in an hour | No faster than 1.3 MB/s for an hour |
+| 2.5–3.5 GB sent without a longer pause | Planned rest of 8–12 minutes |
 | Every 10–20 files | 1–10 second pause |
 | 24–27 files within a minute | The next 2–4 one by one, then a 19–25 second wait |
 | An upload fails | One file at a time for 10 minutes |
 
-The bar keeps these times through a restart.
+The more you have sent lately, the lower the top speed for files of 20 MB or more:
 
-Why there is a limit: on one account during one day, sending big videos at full speed (about 2 MB/s) got a complaint on almost every one. With the breaks that followed, the real speed was about 0.35 MB/s. With the limit it was about 1.2 MB/s. The higher steps, up to 2.8 MB/s, have not been reached in real use yet. Your numbers will differ.
+| Sent so far | Top speed |
+|---|---|
+| Under 4 GB in 3 hours | 2.8 MB/s |
+| 4–7 GB in 3 hours | 1.3 MB/s |
+| 7–9 GB in 3 hours | 1.0 MB/s |
+| 9 GB or more in 3 hours | 0.8 MB/s |
+| 30 GB or more in 24 hours | 1.0 MB/s at most |
+| 50 GB or more in 24 hours | 0.8 MB/s at most |
+
+The bar keeps these times and amounts through a restart.
+
+Why there is a limit: on one account during one day, sending big videos at full speed (about 2 MB/s) got a complaint on almost every one. With the breaks that followed, the real speed was about 0.35 MB/s. With the limit it was about 1.2 MB/s. After about 8 GB in 3 hours, complaints came even at 1.0 MB/s, which is why the amount sent counts too. The exact amounts are estimates from that one day. The higher steps, up to 2.8 MB/s, have not been reached in real use yet. Your numbers will differ.
 
 These rules lower the risk of Telegram limiting your account. They cannot rule it out.
 

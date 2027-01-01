@@ -122,16 +122,17 @@ try {
   // Big files go at a steady speed just under what Telegram accepts; small ones are not held back.
   // 15 minutes of sending without a complaint: 0.1 MB/s faster, up to 2.8. A complaint: 0.2 slower, and for
   // 2 hours below the speed that got it. 3 complaints in an hour: no faster than 1.3 for an hour.
+  // The more was sent lately, the less Telegram accepts: see _allowed.
   _speed() {
     if (this._sp) return this._sp;
     const s = this._sp = { rate: 1.5, top: 0, topUntil: 0, holdUntil: 0, hits: [], saved: 4194304, at: Date.now(), cut: 0, quiet: 0, line: Promise.resolve() };
     s.file = require('path').join(require('os').homedir(), 'Tele2Drive-Bar', 'speed.txt');
     try {
       const [rate, top, topUntil, holdUntil, hits] = require('fs').readFileSync(s.file, 'utf8').trim().split(',');
-      if (!(rate >= 1 && rate <= 2.8)) return s;
+      if (!(rate >= 0.7 && rate <= 2.8)) return s;
       s.rate = Number(rate);
       const now = Date.now();
-      if (top >= 1 && topUntil - now <= 7200000) { s.top = Number(top); s.topUntil = Number(topUntil); }
+      if (top >= 0.7 && topUntil - now <= 7200000) { s.top = Number(top); s.topUntil = Number(topUntil); }
       if (holdUntil - now <= 3600000) s.holdUntil = Number(holdUntil);
       s.hits = (hits || '').split(';').map(Number).filter((h) => h && h <= now);
     } catch {}
@@ -140,13 +141,43 @@ try {
 
   _setSpeed(rate) {
     const s = this._speed(), now = Date.now(), before = s.rate;
-    let most = 2.8;
+    let most = this._allowed();
     if (now < s.topUntil) most = Math.min(most, s.top);
     if (now < s.holdUntil) most = Math.min(most, 1.3);
     s.quiet = 0;
-    s.rate = Math.round(Math.max(1, Math.min(most, rate)) * 10) / 10;
+    s.rate = Math.round(Math.max(0.7, Math.min(most, rate)) * 10) / 10;
     if (s.rate !== before) this.log('Upload speed limit is now ' + s.rate + ' MB/s.');
     try { require('fs').writeFileSync(s.file, [s.rate, s.top, s.topUntil, s.holdUntil, s.hits.join(';')].join(',')); } catch {}
+  }
+
+  // Bytes sent per 10 minutes, kept for a day in sent.json.
+  _count(bytes) {
+    const fs = require('fs'), now = Date.now(), id = Math.floor(now / 600000);
+    if (!this._sent) {
+      const file = require('path').join(require('os').homedir(), 'Tele2Drive-Bar', 'sent.json');
+      this._sent = { file, parts: {}, wrote: now };
+      try { for (const [k, v] of Object.entries(JSON.parse(fs.readFileSync(file, 'utf8')))) if (k <= id && v > 0) this._sent.parts[k] = Number(v); } catch {}
+    }
+    const s = this._sent;
+    for (const k of Object.keys(s.parts)) if (k <= id - 144) delete s.parts[k];
+    if (!bytes) return s.parts;
+    s.parts[id] = (s.parts[id] || 0) + bytes;
+    if (now - s.wrote > 60000) { s.wrote = now; try { fs.writeFileSync(s.file, JSON.stringify(s.parts)); } catch {} }
+    return s.parts;
+  }
+
+  // The fastest speed for the amount sent in the last 3 hours and the last day.
+  _allowed() {
+    const now = Date.now();
+    if (this._most && now - this._most.at < 30000) return this._most.speed;
+    const id = Math.floor(now / 600000);
+    let recent = 0, day = 0;
+    for (const [k, v] of Object.entries(this._count(0))) { day += v / 1073741824; if (k > id - 18) recent += v / 1073741824; }
+    let speed = recent >= 9 ? 0.8 : recent >= 7 ? 1 : recent >= 4 ? 1.3 : 2.8;
+    if (day >= 30) speed = Math.min(speed, day >= 50 ? 0.8 : 1);
+    if ((this._most ? this._most.speed : 2.8) !== speed) this.log('Upload speed held to ' + speed + ' MB/s at most: ' + recent.toFixed(1) + ' GB in 3 hours, ' + day.toFixed(1) + ' GB in a day.');
+    this._most = { at: now, speed };
+    return speed;
   }
 
   // one piece at a time through here, so nothing leaves in a burst after a wait
@@ -156,7 +187,7 @@ try {
       for (;;) {
         const now = Date.now(), blocked = this.floodWait.blockedUntil - now;
         if (blocked > 0) { await sleep(Math.min(blocked, 1000)); s.saved = 0; s.at = Date.now(); continue; }
-        const perMs = s.rate * 1048.576;
+        const perMs = Math.min(s.rate, this._allowed()) * 1048.576;
         s.saved = Math.min(4194304, s.saved + (now - s.at) * perMs);
         s.at = now;
         if (!big || s.saved >= bytes) break;
@@ -168,6 +199,7 @@ try {
 
   _quiet(bytes) {
     const s = this._speed();
+    this._count(bytes);
     s.quiet += bytes;
     if (s.quiet >= s.rate * 1048576 * 900) this._setSpeed(s.rate + 0.1);
   }
@@ -178,11 +210,12 @@ try {
       s.quiet = 0;
       if (now - s.cut > 30000) { // several pieces complain together: count once
         s.cut = now;
-        s.top = Math.max(1, Math.round((s.rate - 0.1) * 10) / 10);
+        const speed = Math.min(s.rate, this._allowed());
+        s.top = Math.max(0.7, Math.round((speed - 0.1) * 10) / 10);
         s.topUntil = now + 7200000;
         s.hits = s.hits.filter((h) => now - h < 3600000).concat(now);
         if (s.hits.length >= 3) { s.holdUntil = now + 3600000; s.hits = []; }
-        this._setSpeed(s.rate - 0.2);
+        this._setSpeed(speed - 0.2);
       }
     }
     throw e;

@@ -9,7 +9,8 @@ WHAT YOU GET
 - A small progress bar (bottom-right): percent, speed, folder, list of files.
   It shrinks to a round % circle; click it to open. Hold and drag to move it.
 - Share chosen folders with one person, view and download only.
-- Steady sending that slows down when Telegram asks for it.
+- Steady sending that slows down when Telegram asks for it or when a lot was
+  sent lately, with a planned rest of 8 to 12 minutes about every 3 GB.
 - "Send to > Telegram drive (auto-retry)": keeps trying until the file is really sent.
 
 READ FIRST
