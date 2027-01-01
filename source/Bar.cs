@@ -1,5 +1,5 @@
 // Small corner bar that shows Tele2Drive uploads and downloads.
-// One main bar for everything that is moving; click it to open or close the file list.
+// One main bar for everything that is moving; click it to open or close the file list, hold and drag to move it, right-click for the menu.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -65,7 +65,7 @@ class BarForm : Form
     public void Settle()
     {
         if (Mini) return;
-        if (UnderMouse) openUntil = DateTime.Now.AddSeconds(OpenSeconds);
+        if (UnderMouse || dragging) openUntil = DateTime.Now.AddSeconds(OpenSeconds);
         else if (DateTime.Now > openUntil) { Mini = true; Data.Expanded = false; Data.Scroll = 0; }
     }
 
@@ -102,9 +102,15 @@ class BarForm : Form
 
     public void Place()
     {
-        Rectangle area = Screen.PrimaryScreen.WorkingArea;
         int w = Mini ? Bubble : BarWidth, h = Mini ? Bubble : WantedHeight;
-        SetBounds(area.Right - w - 12, area.Bottom - h - 12, w, h);
+        Rectangle area = Screen.PrimaryScreen.WorkingArea;
+        Point end = new Point(area.Right - 12, area.Bottom - 12);
+        if (corner.HasValue)
+        {
+            end = corner.Value;
+            area = Screen.GetWorkingArea(new Point(end.X - 1, end.Y - 1)); // the nearest screen, if that one is gone
+        }
+        SetBounds(Math.Max(area.Left, Math.Min(end.X, area.Right) - w), Math.Max(area.Top, Math.Min(end.Y, area.Bottom) - h), w, h);
         if (Mini && Region == null)
         {
             using (System.Drawing.Drawing2D.GraphicsPath round = new System.Drawing.Drawing2D.GraphicsPath())
@@ -115,6 +121,78 @@ class BarForm : Form
         }
         else if (!Mini && Region != null) Region = null;
         Invalidate();
+    }
+
+    // ---- hold and drag to move; the bottom right corner is what stays put when the size changes ----
+    static readonly string PlaceFile = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "bar-position.txt");
+    Point? corner = LoadCorner(); // null = the usual place
+    public new MethodInvoker Menu; // right click
+    public MethodInvoker Share;    // the "Share" button
+
+    Rectangle ShareButton { get { return new Rectangle(BarWidth - 110, WantedHeight - Head + 4, 50, 20); } }
+    Rectangle RoundButton { get { return new Rectangle(BarWidth - 56, WantedHeight - Head + 4, 24, 20); } }
+    bool keepRound; // made round by hand: only a click opens it again
+
+    // new files or finished ones open the bar, unless it was made round by hand
+    public void News() { if (!keepRound) Open(); }
+
+    void MakeRound()
+    {
+        keepRound = Mini = true;
+        Data.Expanded = false;
+        Data.Scroll = 0;
+        Place();
+    }
+    Point pressedAt, grip;
+    bool pressed, dragging;
+
+    static Point? LoadCorner()
+    {
+        try
+        {
+            string[] p = File.ReadAllText(PlaceFile).Split(',');
+            return new Point(int.Parse(p[0]), int.Parse(p[1]));
+        }
+        catch (Exception) { return null; }
+    }
+
+    public void ResetPlace()
+    {
+        corner = null;
+        try { File.Delete(PlaceFile); } catch (IOException) { }
+        Place();
+    }
+
+    void Press(Point mouse)
+    {
+        pressed = true;
+        dragging = false;
+        pressedAt = mouse;
+        grip = new Point(Right - mouse.X, Bottom - mouse.Y);
+    }
+
+    void Drag(Point mouse)
+    {
+        if (!pressed) return;
+        if (!dragging && Math.Abs(mouse.X - pressedAt.X) < 6 && Math.Abs(mouse.Y - pressedAt.Y) < 6) return; // a shaky click
+        dragging = true;
+        corner = new Point(mouse.X + grip.X, mouse.Y + grip.Y);
+        Place();
+    }
+
+    // true = it was a click, not a move
+    bool Release()
+    {
+        bool click = pressed && !dragging;
+        if (dragging)
+        {
+            corner = new Point(Right, Bottom);
+            try { File.WriteAllText(PlaceFile, Right + "," + Bottom); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+        pressed = dragging = false;
+        return click;
     }
 
     void PaintBubble(Graphics g)
@@ -136,8 +214,18 @@ class BarForm : Form
 
     protected override void OnMouseDown(MouseEventArgs e)
     {
-        if (e.Button != MouseButtons.Left) return;
-        if (Mini) { Open(); return; }
+        if (e.Button == MouseButtons.Left) Press(Cursor.Position);
+    }
+
+    protected override void OnMouseMove(MouseEventArgs e) { Drag(Cursor.Position); }
+
+    protected override void OnMouseUp(MouseEventArgs e)
+    {
+        if (e.Button == MouseButtons.Right && Menu != null) Menu();
+        if (e.Button != MouseButtons.Left || !Release()) return;
+        if (!Mini && Share != null && ShareButton.Contains(e.Location)) { Share(); return; }
+        if (!Mini && RoundButton.Contains(e.Location)) { MakeRound(); return; }
+        if (Mini) { keepRound = false; Open(); return; }
         if ((DateTime.Now - openedAt).TotalMilliseconds < 300) return; // the click that opened the bubble
         Data.Expanded = !Data.Expanded;
         Data.Scroll = 0;
@@ -204,7 +292,11 @@ class BarForm : Form
                 using (Pen pen = new Pen(Color.FromArgb(70, 90, 110))) g.DrawLine(pen, 0, line, BarWidth, line);
             }
             int h = WantedHeight - Head;
-            Write(g, Data.Title, bold, Color.White, 10, h + 6, BarWidth - 44, false);
+            Write(g, Data.Title, bold, Color.White, 10, h + 6, BarWidth - 124, false);
+            using (SolidBrush back = new SolidBrush(Color.FromArgb(40, 92, 140))) g.FillRectangle(back, ShareButton);
+            using (SolidBrush back = new SolidBrush(Color.FromArgb(52, 66, 82))) g.FillRectangle(back, RoundButton);
+            using (Pen minus = new Pen(Color.White, 2f)) g.DrawLine(minus, RoundButton.X + 7, RoundButton.Y + 10, RoundButton.X + 17, RoundButton.Y + 10);
+            TextRenderer.DrawText(g, "Share", small, ShareButton, Color.White, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
             Write(g, Data.Expanded ? "▼" : "▲", small, grey, BarWidth - 32, h + 6, 22, true);
             Write(g, Data.Folder, small, link, 10, h + 25, BarWidth - 20, false);
             Progress(g, h + 46, 7, Data.Fraction, Data.Color);
@@ -232,6 +324,8 @@ class App : ApplicationContext
     public App()
     {
         ContextMenu menu = new ContextMenu();
+        menu.MenuItems.Add("Share folders...", delegate { OpenShare(); });
+        menu.MenuItems.Add("Move the bar back to the corner", delegate { form.ResetPlace(); });
         menu.MenuItems.Add("Stop retrying (empty the queue)", delegate { uploader.Clear(); });
         menu.MenuItems.Add("Close progress bar", delegate { tray.Visible = false; Application.Exit(); });
         uploader.Start();
@@ -239,10 +333,24 @@ class App : ApplicationContext
         tray.Text = "Tele2Drive progress bar";
         tray.ContextMenu = menu;
         tray.Visible = true;
+        // the icon knows how to open its menu so that it also closes again; this window never takes focus
+        System.Reflection.MethodInfo open = typeof(NotifyIcon).GetMethod("ShowContextMenu", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+        form.Share = OpenShare;
+        if (open != null) form.Menu = delegate { open.Invoke(tray, null); };
         timer.Interval = 600;
         // one bad reading must not stop the bar
         timer.Tick += delegate { try { Tick(); } catch (IOException) { } catch (Exception e) { Note(e); } };
         timer.Start();
+    }
+
+    readonly ShareLink share = new ShareLink(ShareLink.DefaultData);
+    ShareForm shareForm;
+
+    void OpenShare()
+    {
+        if (shareForm == null || shareForm.IsDisposed) shareForm = new ShareForm(ShareLink.DefaultData);
+        shareForm.Show();
+        shareForm.Activate();
     }
 
     string lastError;
@@ -481,6 +589,7 @@ class App : ApplicationContext
         ticks++;
         DateTime now = DateTime.Now;
         if (ticks % 50 == 2) CheckApp();
+        if (ticks % 8 == 3) share.AskAboutNewFolders();
         ReadTransfers();
         Update(now);
         ReadLog();
@@ -504,7 +613,7 @@ class App : ApplicationContext
         // pop up again when something is added or finishes
         int added = batch.Count + queued;
         int ended = batch.FindAll(delegate(Item x) { return !x.Active; }).Count;
-        if (!form.Visible || added > seenAdded || ended > seenEnded) form.Open();
+        if (!form.Visible || added > seenAdded || ended > seenEnded) form.News();
         seenAdded = added;
         seenEnded = ended;
         form.Settle();

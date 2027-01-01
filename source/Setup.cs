@@ -57,6 +57,18 @@ setInterval(() => {
 }, 2000);
 ";
 
+    // Sharing: share.js sits next to the bar and gets the app's own Telegram connection.
+    const string ShareMark = "PCDRIVE-SHARE";
+    const string Sharer = @"
+
+// --- PCDRIVE-SHARE: folder sharing, asked for in the bar's Share window ---
+try {
+  const { Share } = require(path.join(require('os').homedir(), 'Tele2Drive-Bar', 'share.js'));
+  const __share = new Share({ engine: () => engine, Api: require('telegram').Api, bigInt: require('big-integer'), dir: dataDir, log: (m) => { if (engine) engine.log(m); } });
+  setInterval(() => { __share.step().catch(() => {}); }, 3000);
+} catch (e) { console.error('Share:', e); }
+";
+
     // Two Tele2Drive bugs with files over 1.9 GB: the part labels say "(part 1/2)" but the channel check
     // looked for "parte", so a part was imported as its own file; and two entries pointing at one message
     // made the "deleted files" check drop the real file from the list.
@@ -65,35 +77,115 @@ setInterval(() => {
     const string ExistsCheck = "return ids.map((_, i) => !!(msgs[i] && msgs[i].media && !(msgs[i] instanceof Api.MessageEmpty)));";
     const string ExistsFixed = "const byId = new Map(Array.from(msgs).filter((m) => m && !(m instanceof Api.MessageEmpty)).map((m) => [Number(m.id), m])); return ids.map((id) => !!byId.get(Number(id))?.media);";
 
+    // Windows refuses to replace the file list while any program is reading it, and the app showed an error box
+    // that stopped uploads. Wait a moment for the reader (up to 0.2 s), otherwise save again a second later.
+    const string SaveLine = "    fs.renameSync(tmp, this.file);";
+    const string SaveFixed = @"    for (let i = 0; ; i++) {
+      try { fs.renameSync(tmp, this.file); break; } catch (e) {
+        if (!['EPERM', 'EACCES', 'EBUSY'].includes(e.code)) throw e;
+        if (i >= 20) { this._saveTimer = setTimeout(() => this.saveNow(), 1000); break; }
+        for (const until = Date.now() + 10; Date.now() < until;);
+      }
+    }";
+
     // More speed: file pieces go over several connections instead of one, with more pieces in flight.
     // The first connection is the library's usual one; extra ones are used only once they are ready.
     const string SendLine = "const sender = await tg.client.getSender(tg.client.session.dcId);";
     const string SendNew = "const sender = await tg._mediaSender(tg.client.session.dcId);";
-    const string UpCount = "const UP_PARALELO = 6;", UpCountNew = "const UP_PARALELO = 8; const CONNECTIONS = 4; const within = (p, ms) => { let timer; return Promise.race([p, new Promise((_, no) => { timer = setTimeout(() => no(new Error('part timed out')), ms); })]).finally(() => clearTimeout(timer)); };"; // 8 keeps the Wi-Fi queue shorter than 12 did
+    const string UpCount = "const UP_PARALELO = 6;", UpCountNew = "const UP_PARALELO = 8; const CONNECTIONS = 2; const within = (p, ms) => { let timer; return Promise.race([p, new Promise((_, no) => { timer = setTimeout(() => no(new Error('part timed out')), ms); })]).finally(() => clearTimeout(timer)); };"; // 8 keeps the Wi-Fi queue shorter than 12 did
 
     // Ride out a few minutes of bad network instead of giving up, and retry a piece that hangs.
     static readonly string[,] Sturdy =
     {
         { "return sender.send(grande", "return within(sender.send(grande" },
-        { ": new Api.upload.SaveFilePart({ fileId, filePart: i, bytes }));", ": new Api.upload.SaveFilePart({ fileId, filePart: i, bytes })), 120000);" },
+        { ": new Api.upload.SaveFilePart({ fileId, filePart: i, bytes }));", ": new Api.upload.SaveFilePart({ fileId, filePart: i, bytes })), 120000).catch((e) => tg._complaint(e));" },
         { "if (t < 8) { await new Promise((r) => setTimeout(r, 1000 * (t + 1))); continue; }", "tg._adapt(-1); if (t < 40) { await new Promise((r) => setTimeout(r, Math.min(5000, 1000 * (t + 1)))); continue; }" },
         // adapt to the network: time every piece, and let that decide how many are in flight
         { "while (voando.size >= UP_PARALELO) await", "while (voando.size >= tg._window()) await" },
-        { "await tg.floodWait.run('upload.SaveFilePart', async () => {", "const t0 = Date.now(); await tg.floodWait.run('upload.SaveFilePart', async () => {" },
-        { "enviado += bytes.length;", "tg._adapt(Date.now() - t0); enviado += bytes.length;" },
+        { "await tg.floodWait.run('upload.SaveFilePart', async () => {", "let t0; await tg.floodWait.run('upload.SaveFilePart', async () => { await tg._pace(bytes.length, !(conhecido && tamanho < 20971520)); if (cancelado) throw new Error('Upload cancelled'); t0 = Date.now();" },
+        { "enviado += bytes.length;", "tg._adapt(Date.now() - t0); tg._quiet(bytes.length); enviado += bytes.length;" },
         { "for (let attempt = 0; attempt < 5; attempt++) {", "for (let attempt = 0; attempt < 30; attempt++) {" },
         { "if (attempt < 4) { await new Promise((r) => setTimeout(r, 500 * (attempt + 1))); continue; }", "if (attempt < 29) { await new Promise((r) => setTimeout(r, Math.min(5000, 500 * (attempt + 1)))); continue; }" },
     };
     const string ChunkMethod = "async _getChunk(part, offset, state) {";
     const string PoolMethod = @"_window() { return Math.floor(this._win || 8); }
 
-  // More pieces in flight while they come back quickly, fewer when they crawl or fail.
+  // More pieces in flight while they come back quickly, fewer when they crawl or fail. Never above 8: with 24 Telegram kept answering FloodWait.
   _adapt(ms) {
     let w = this._win || 8;
     const now = Date.now();
     if (ms >= 0 && ms < 900) w += 1 / w;
     else if ((ms < 0 || ms > 3000) && now - (this._winCut || 0) > 2000) { w *= ms < 0 ? 0.5 : 0.75; this._winCut = now; }
-    this._win = Math.max(2, Math.min(24, w));
+    this._win = Math.max(2, Math.min(8, w));
+  }
+
+  // Big files go at a steady speed just under what Telegram accepts; small ones are not held back.
+  // 15 minutes of sending without a complaint: 0.1 MB/s faster, up to 2.8. A complaint: 0.2 slower, and for
+  // 2 hours below the speed that got it. 3 complaints in an hour: no faster than 1.3 for an hour.
+  _speed() {
+    if (this._sp) return this._sp;
+    const s = this._sp = { rate: 1.5, top: 0, topUntil: 0, holdUntil: 0, hits: [], saved: 4194304, at: Date.now(), cut: 0, quiet: 0, line: Promise.resolve() };
+    s.file = require('path').join(require('os').homedir(), 'Tele2Drive-Bar', 'speed.txt');
+    try {
+      const [rate, top, topUntil, holdUntil, hits] = require('fs').readFileSync(s.file, 'utf8').trim().split(',');
+      if (!(rate >= 1 && rate <= 2.8)) return s;
+      s.rate = Number(rate);
+      const now = Date.now();
+      if (top >= 1 && topUntil - now <= 7200000) { s.top = Number(top); s.topUntil = Number(topUntil); }
+      if (holdUntil - now <= 3600000) s.holdUntil = Number(holdUntil);
+      s.hits = (hits || '').split(';').map(Number).filter((h) => h && h <= now);
+    } catch {}
+    return s;
+  }
+
+  _setSpeed(rate) {
+    const s = this._speed(), now = Date.now(), before = s.rate;
+    let most = 2.8;
+    if (now < s.topUntil) most = Math.min(most, s.top);
+    if (now < s.holdUntil) most = Math.min(most, 1.3);
+    s.quiet = 0;
+    s.rate = Math.round(Math.max(1, Math.min(most, rate)) * 10) / 10;
+    if (s.rate !== before) this.log('Upload speed limit is now ' + s.rate + ' MB/s.');
+    try { require('fs').writeFileSync(s.file, [s.rate, s.top, s.topUntil, s.holdUntil, s.hits.join(';')].join(',')); } catch {}
+  }
+
+  // one piece at a time through here, so nothing leaves in a burst after a wait
+  _pace(bytes, big) {
+    const s = this._speed(), sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    return s.line = s.line.then(async () => {
+      for (;;) {
+        const now = Date.now(), blocked = this.floodWait.blockedUntil - now;
+        if (blocked > 0) { await sleep(Math.min(blocked, 1000)); s.saved = 0; s.at = Date.now(); continue; }
+        const perMs = s.rate * 1048.576;
+        s.saved = Math.min(4194304, s.saved + (now - s.at) * perMs);
+        s.at = now;
+        if (!big || s.saved >= bytes) break;
+        await sleep(Math.max(10, (bytes - s.saved) / perMs));
+      }
+      s.saved = Math.max(0, s.saved - bytes);
+    });
+  }
+
+  _quiet(bytes) {
+    const s = this._speed();
+    s.quiet += bytes;
+    if (s.quiet >= s.rate * 1048576 * 900) this._setSpeed(s.rate + 0.1);
+  }
+
+  _complaint(e) {
+    const s = this._speed(), now = Date.now();
+    if (require('./flood-wait').floodWaitSeconds(e)) {
+      s.quiet = 0;
+      if (now - s.cut > 30000) { // several pieces complain together: count once
+        s.cut = now;
+        s.top = Math.max(1, Math.round((s.rate - 0.1) * 10) / 10);
+        s.topUntil = now + 7200000;
+        s.hits = s.hits.filter((h) => now - h < 3600000).concat(now);
+        if (s.hits.length >= 3) { s.holdUntil = now + 3600000; s.hits = []; }
+        this._setSpeed(s.rate - 0.2);
+      }
+    }
+    throw e;
   }
 
   async _mediaSender(dcId) {
@@ -176,14 +268,15 @@ setInterval(() => {
         Array.Copy(raw, 8 + headerSize, old, 0, old.Length);
 
         Dictionary<string, object> main = Entry(header, "main.js"), webdav = Entry(header, "src", "webdav.js");
-        Dictionary<string, object> folders = Entry(header, "src", "pastas.js"), telegram = Entry(header, "src", "telegram.js");
+        Dictionary<string, object> folders = Entry(header, "src", "pastas.js"), telegram = Entry(header, "src", "telegram.js"), index = Entry(header, "src", "index-store.js");
         string mainText = Encoding.UTF8.GetString(Slice(old, main)), webdavText = Encoding.UTF8.GetString(Slice(old, webdav));
-        string foldersText = Encoding.UTF8.GetString(Slice(old, folders)), telegramText = Encoding.UTF8.GetString(Slice(old, telegram));
+        string foldersText = Encoding.UTF8.GetString(Slice(old, folders)), telegramText = Encoding.UTF8.GetString(Slice(old, telegram)), indexText = Encoding.UTF8.GetString(Slice(old, index));
         bool bar = !mainText.Contains(Mark), parts = !foldersText.Contains(PartFixed), exists = !telegramText.Contains(ExistsFixed);
-        bool speed = !telegramText.Contains("_mediaSender"), opener = !mainText.Contains(OpenMark);
-        if (!bar && !parts && !exists && !speed && !opener) return "Tele2Drive was already prepared.";
+        bool speed = !telegramText.Contains("_mediaSender"), opener = !mainText.Contains(OpenMark), save = !indexText.Contains("i >= 20"), share = !mainText.Contains(ShareMark);
+        if (!bar && !parts && !exists && !speed && !opener && !save && !share) return "Tele2Drive was already prepared.";
         if ((bar && (!mainText.Contains("let engine") || !mainText.Contains("const dataDir") || !webdavText.Contains(Line)))
             || (opener && !mainText.Contains(SpawnLine))
+            || (save && !indexText.Contains(SaveLine))
             || (parts && !foldersText.Contains(PartCheck)) || (exists && !telegramText.Contains(ExistsCheck))
             || (speed && !(telegramText.Contains(SendLine) && telegramText.Contains(UpCount) && telegramText.Contains(ChunkMethod))))
             throw new InvalidOperationException("This Tele2Drive version looks different (the guide uses 0.11.3). Nothing was changed.");
@@ -191,10 +284,11 @@ setInterval(() => {
         if (bar) File.Copy(asar, backup, true); // otherwise the backup we already have is the original
         MemoryStream data = new MemoryStream();
         data.Write(old, 0, old.Length);
-        if (bar || opener)
-            Replace(data, main, Encoding.UTF8.GetBytes(mainText + ((bar ? Snippet : "") + (opener ? Opener : "")).Replace("\r\n", "\n")));
+        if (bar || opener || share)
+            Replace(data, main, Encoding.UTF8.GetBytes(mainText + ((bar ? Snippet : "") + (opener ? Opener : "") + (share ? Sharer : "")).Replace("\r\n", "\n")));
         if (bar) Replace(data, webdav, Encoding.UTF8.GetBytes(webdavText.Replace(Line, Line + " t.path = node.path;")));
         if (parts) Replace(data, folders, Encoding.UTF8.GetBytes(foldersText.Replace(PartCheck, PartFixed)));
+        if (save) Replace(data, index, Encoding.UTF8.GetBytes(indexText.Replace(SaveLine, SaveFixed.Replace("\r\n", "\n"))));
         if (exists || speed)
         {
             if (exists) telegramText = telegramText.Replace(ExistsCheck, ExistsFixed);
@@ -287,6 +381,8 @@ setInterval(() => {
             }
             if (args[0] == "--setup")
             {
+                // an older version of this kit: start again from the untouched app, so that changed parts are replaced too
+                if (File.Exists(Backup) && StillPrepared()) File.Copy(Backup, Asar, true);
                 string done = Patch(Asar, Backup);
                 Process.Start(Path.Combine(Path.GetDirectoryName(Path.GetDirectoryName(Asar)), "Tele2Drive Public.exe"));
                 Process.Start(Application.ExecutablePath);

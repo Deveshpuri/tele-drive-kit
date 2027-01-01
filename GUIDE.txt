@@ -3,11 +3,13 @@ TELEGRAM AS A DRIVE ON YOUR PC - STEP BY STEP
 
 WHAT YOU GET
 - A drive T: in File Explorer. Files you copy there are stored in your Telegram.
-- Each top folder becomes a private channel that only you are in. Inner folders
-  share that channel.
+- Each top folder becomes a private channel that only you are in, unless you
+  share it. Inner folders use the same channel.
 - Files over about 1.9 GB are split into parts and show as one file on the PC.
 - A small progress bar (bottom-right): percent, speed, folder, list of files.
-  It shrinks to a round % circle; click it to open.
+  It shrinks to a round % circle; click it to open. Hold and drag to move it.
+- Share chosen folders with one person, view and download only.
+- Steady sending that slows down when Telegram asks for it.
 - "Send to > Telegram drive (auto-retry)": keeps trying until the file is really sent.
 
 READ FIRST
@@ -41,8 +43,8 @@ STEP 5 - Add the progress bar and auto-retry
   2. Right-click this zip > Extract All, then double-click SETUP.cmd.
      If Windows warns you: More info > Run anyway.
   It changes a few lines inside your Tele2Drive (a backup is kept): the bar can
-  see the progress, a bug with files over 1.9 GB is fixed, and uploads use
-  several connections. It also adds two shortcuts.
+  see the progress, a bug with files over 1.9 GB is fixed, and big
+  files are sent at a steady speed that Telegram accepts. It also adds two shortcuts.
 
 HOW TO USE
 - Best way to upload: right-click a file or folder > Send to >
@@ -54,6 +56,11 @@ HOW TO USE
   complete even when the upload was cut off. Use Copy, never Move.
 - Phone: open the channel in the Telegram app. Files under about 1.9 GB are one
   piece (MP4 plays best). Bigger files appear as parts and do not play as one.
+- "Telegram asked to slow down": do nothing, it goes on by itself.
+- To share: click Share on the bar > type a @username or a phone number with +
+  and country code > Look up > CHECK THE NAME > Connect > tick folders > Save.
+  New folders stay private unless you answer Yes. People are added slowly, at
+  most 8 folders a day, to protect your number.
 - To stop retries: right-click the bar's icon near the clock.
 - Deleting a whole top folder on T: keeps its channel on Telegram. Delete the
   channel in Telegram if you want it gone.
@@ -65,5 +72,6 @@ IF SOMETHING IS WRONG
 - Lost laptop: Telegram > Settings > Devices > end that session.
 
 REMOVE IT
+  Shared folders? Click Share > Remove from all first, and wait until it is done.
   Quit Tele2Drive, then double-click UNDO.cmd. Uninstall Tele2Drive from
   Windows Settings > Apps.

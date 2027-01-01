@@ -65,6 +65,7 @@ public class Uploader
     public void Start()
     {
         Load();
+        LoadPace();
         Thread t = new Thread(Loop);
         t.IsBackground = true;
         t.Start();
@@ -98,6 +99,13 @@ public class Uploader
     // Size of a file in Tele2Drive's saved file list, or -1. A file is listed only after it is fully sent.
     long SentSize(string rel)
     {
+        long size;
+        return SentSizes().TryGetValue("/" + rel, out size) ? size : -1;
+    }
+
+    Dictionary<string, long> SentSizes()
+    {
+        Dictionary<string, long> sizes = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
         try
         {
             string text;
@@ -109,12 +117,11 @@ public class Uploader
             foreach (object o in (object[])root["nodes"])
             {
                 Dictionary<string, object> n = (Dictionary<string, object>)o;
-                if (Convert.ToString(n["type"]) == "file" && string.Equals(Convert.ToString(n["path"]), "/" + rel, StringComparison.OrdinalIgnoreCase))
-                    return Convert.ToInt64(n["size"]);
+                if (Convert.ToString(n["type"]) == "file") sizes[Convert.ToString(n["path"])] = Convert.ToInt64(n["size"]);
             }
         }
         catch (Exception e) { Log("could not read the drive's file list: " + e.Message); }
-        return -1;
+        return sizes;
     }
 
     static bool Transferring(string fileName)
@@ -259,6 +266,165 @@ public class Uploader
         }
     }
 
+    // ---- going easy on Telegram, so the account is not limited ----
+    const long SmallFile = 20L * 1024 * 1024;
+    const int SideBySide = 2;   // Tele2Drive itself never sends more than 2 at a time
+    DateTime oneByOneUntil = DateTime.MinValue;
+
+    // Fast minute (24 to 27 files sent): 2 to 4 files one by one, a 19 to 25 second wait, then normal speed again.
+    static readonly Random random = new Random();
+    readonly List<DateTime> sentTimes = new List<DateTime>();
+    int fastLimit = random.Next(24, 28), slowLeft;
+    bool restDue;
+    // Also a 1 to 10 second pause after every 10 to 20 files.
+    int pauseAfter = random.Next(10, 21), sincePause;
+
+    // Telegram asked to slow down: for 15 minutes one file at a time, with a 4 to 10 second pause after every 4 to 7.
+    // Asked again within those 15 minutes: a 10 minute break first.
+    const int GentleMinutes = 15;
+    DateTime gentleUntil = DateTime.MinValue;
+    bool Gentle { get { return DateTime.Now < gentleUntil; } }
+
+    // Kept in a file, so a restart of the laptop or the bar does not forget a slow-down.
+    // The times are compared with the clock: a short gap carries on slowly, a long one starts fresh.
+    static string PaceFile = Path.Combine(Home, "pace.txt");
+    DateTime stopUntil = DateTime.MinValue, lastSent = DateTime.MinValue;
+
+    void SavePace()
+    {
+        try { File.WriteAllText(PaceFile, lastSent.Ticks + "," + gentleUntil.Ticks + "," + oneByOneUntil.Ticks + "," + stopUntil.Ticks); }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+    }
+
+    void LoadPace()
+    {
+        try
+        {
+            string[] p = File.ReadAllText(PaceFile).Split(',');
+            DateTime[] d = new DateTime[4];
+            for (int i = 0; i < 4; i++)
+            {
+                d[i] = new DateTime(long.Parse(p[i]));
+                if (d[i] > DateTime.Now.AddMinutes(30)) return; // the clock was changed
+            }
+            lastSent = d[0]; gentleUntil = d[1]; oneByOneUntil = d[2]; stopUntil = d[3];
+            if (Gentle) pauseAfter = random.Next(4, 8);
+        }
+        catch (Exception) { } // no file yet, or a damaged one: start fresh
+    }
+
+    // Text for the log when nothing was sent for a long time (laptop off, internet down), else null.
+    string Gap()
+    {
+        if (lastSent == DateTime.MinValue) return null;
+        TimeSpan gap = DateTime.Now - lastSent;
+        if (gap.TotalMinutes < GentleMinutes || DateTime.Now < stopUntil) return null;
+        sentTimes.Clear();
+        return "last upload was at " + lastSent.ToString("HH:mm") + ", " + (int)gap.TotalMinutes + " minutes ago: carrying on " + (Gentle ? "slowly" : "at normal speed");
+    }
+
+    // Returns the seconds to stop for.
+    int SlowDown()
+    {
+        int stop = Gentle ? 600 : 0;
+        stopUntil = DateTime.Now.AddSeconds(stop);
+        gentleUntil = stopUntil.AddMinutes(GentleMinutes);
+        if (gentleUntil > oneByOneUntil) oneByOneUntil = gentleUntil;
+        sincePause = 0;
+        pauseAfter = random.Next(4, 8);
+        return stop;
+    }
+
+    // Before each send: seconds to wait first, or 0.
+    int Rest()
+    {
+        if (restDue)
+        {
+            restDue = false;
+            sentTimes.Clear();
+            fastLimit = random.Next(24, 28);
+            sincePause = 0;
+            return random.Next(19, 26);
+        }
+        sentTimes.RemoveAll(delegate(DateTime d) { return (DateTime.Now - d).TotalSeconds > 60; });
+        if (slowLeft == 0 && sentTimes.Count >= fastLimit) slowLeft = random.Next(2, 5);
+        if (slowLeft == 0 && sincePause >= pauseAfter)
+        {
+            sincePause = 0;
+            pauseAfter = Gentle ? random.Next(4, 8) : random.Next(10, 21);
+            return Gentle ? random.Next(4, 11) : random.Next(1, 11);
+        }
+        return 0;
+    }
+
+    void CountSent() { lastSent = DateTime.Now; sentTimes.Add(lastSent); sincePause++; SavePace(); }
+    void CountSlow() { if (slowLeft > 0 && --slowLeft == 0) restDue = true; }
+
+    long logSeen = -1;
+
+    // true if Tele2Drive logged a "slow down" from Telegram since the last call
+    static bool FloodIn(string file, ref long seen)
+    {
+        try
+        {
+            using (FileStream f = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+            {
+                long from = seen;
+                seen = f.Length;
+                if (from < 0) return false;       // first look: older lines do not count
+                if (from > f.Length) from = 0;    // the log was started again
+                f.Position = from;
+                using (StreamReader r = new StreamReader(f, Encoding.UTF8))
+                    return r.ReadToEnd().IndexOf("FloodWait", StringComparison.OrdinalIgnoreCase) >= 0;
+            }
+        }
+        catch (IOException) { return false; }
+    }
+
+    // true = took a break, so look at everything again
+    bool TookBreak()
+    {
+        if (FloodIn(Path.Combine(Data, "registro.log"), ref logSeen))
+        {
+            int stop = SlowDown();
+            SavePace();
+            Log("Telegram asked to slow down" + (stop > 0 ? " again: 10 minute break, then" : ":") + " one file at a time with short pauses for " + GentleMinutes + " minutes");
+            Pause(stop, "Telegram asked to slow down");
+            return true;
+        }
+        int left = (int)Math.Ceiling((stopUntil - DateTime.Now).TotalSeconds);
+        if (left > 0)
+        {
+            Log("finishing the break from before: " + left + " s");
+            Pause(left, "Telegram asked to slow down");
+            return true;
+        }
+        int rest = Rest();
+        if (rest == 0) return false;
+        Log("short break: " + rest + " s");
+        Pause(rest, "Short break for Telegram");
+        return true;
+    }
+
+    // The next file, plus another small one if both are small.
+    List<Job> Batch(Job first)
+    {
+        List<Job> batch = new List<Job>();
+        batch.Add(first);
+        if (first.Size >= SmallFile || slowLeft > 0 || DateTime.Now < oneByOneUntil) return batch;
+        lock (gate)
+            foreach (Job j in jobs)
+            {
+                if (batch.Count >= SideBySide) break;
+                // transfers are recognised by file name, so never two with the same name together
+                if (j.Sent == 0 && j.Size < SmallFile && File.Exists(j.Src)
+                    && !batch.Exists(delegate(Job b) { return b == j || string.Equals(Path.GetFileName(b.Rel), Path.GetFileName(j.Rel), StringComparison.OrdinalIgnoreCase); }))
+                    batch.Add(j);
+            }
+        return batch;
+    }
+
     void Loop()
     {
         while (true)
@@ -267,6 +433,8 @@ public class Uploader
             catch (Exception e) { Log("problem: " + e.Message); Thread.Sleep(5000); }
         }
     }
+
+    string backFor; // the file the last "last upload was at" line was written for
 
     void Step()
     {
@@ -293,30 +461,56 @@ public class Uploader
         }
         if (!Directory.Exists(Drive)) { Pause(10, "Waiting for drive T:"); return; }
 
-        job.Tries++;
+        if (TookBreak()) return;
+        string back = job.Rel == backFor ? null : Gap();
+        if (back != null) { backFor = job.Rel; Log(back); }
+
+        List<Job> batch = Batch(job);
+        string[] errors = new string[batch.Count];
+        List<Thread> copies = new List<Thread>();
+        CountSlow();
+        foreach (Job j in batch) j.Tries++;
         Save();
         Say("Sending, try " + job.Tries);
-        Log("sending (try " + job.Tries + "): " + job.Rel);
-        string target = Drive + job.Rel.Replace('/', '\\');
-        try
+        for (int i = 0; i < batch.Count; i++)
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(target));
-            File.Copy(job.Src, target, true);
+            Job j = batch[i];
+            int at = i;
+            string target = Drive + j.Rel.Replace('/', '\\');
+            Log("sending (try " + j.Tries + "): " + j.Rel);
+            try { Directory.CreateDirectory(Path.GetDirectoryName(target)); }
+            catch (Exception e) { Log("copy stopped: " + e.Message); continue; }
+            Thread copy = new Thread(delegate()
+            {
+                try { File.Copy(j.Src, target, true); }
+                catch (Exception e) { errors[at] = e.Message; }
+            });
+            copy.IsBackground = true;
+            copy.Start();
+            copies.Add(copy);
         }
-        catch (Exception e) { Log("copy stopped: " + e.Message); }
+        foreach (Thread copy in copies) copy.Join();
+        foreach (string error in errors) if (error != null) Log("copy stopped: " + error);
 
-        // a finished copy is not proof: wait for the file to appear in the drive's list
-        string fileName = Path.GetFileName(target);
+        // a finished copy is not proof: wait for the files to appear in the drive's list
         int quiet = 0;
         while (quiet < 20 && !clear)
         {
-            if (SentSize(job.Rel) == job.Size) { Sent(job); return; }
+            Dictionary<string, long> there = SentSizes();
+            foreach (Job j in batch.ToArray())
+            {
+                long size;
+                if (there.TryGetValue("/" + j.Rel, out size) && size == j.Size) { Sent(j); CountSent(); batch.Remove(j); }
+            }
+            if (batch.Count == 0) return;
             if (!AppRunning()) break;
-            quiet = Transferring(fileName) ? 0 : quiet + 2;
+            quiet = batch.Exists(delegate(Job j) { return Transferring(Path.GetFileName(j.Rel)); }) ? 0 : quiet + 2;
             Thread.Sleep(2000);
         }
         int[] waits = { 15, 30, 60, 120, 300 };
-        Log("not on the drive yet, will try again: " + job.Rel);
-        Pause(waits[Math.Min(job.Tries, waits.Length) - 1], "Upload did not finish, try " + job.Tries);
+        int tries = 1;
+        foreach (Job j in batch) { Log("not on the drive yet, will try again: " + j.Rel); tries = Math.Max(tries, j.Tries); }
+        if (DateTime.Now.AddMinutes(10) > oneByOneUntil) oneByOneUntil = DateTime.Now.AddMinutes(10);
+        Pause(waits[Math.Min(tries, waits.Length) - 1], "Upload did not finish, try " + tries);
     }
 }
