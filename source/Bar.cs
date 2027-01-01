@@ -36,10 +36,24 @@ class BarForm : Form
     public const int Head = 76, Row = 44, More = 20, BarWidth = 340, MaxRows = 7;
     public static readonly Color Blue = Color.FromArgb(56, 161, 235), Green = Color.FromArgb(74, 214, 130), Red = Color.FromArgb(232, 90, 90);
     public View Data = new View();
-    // After a few seconds the bar shrinks to a round bubble with the percentage; a click opens it.
-    public const int Bubble = 58, OpenSeconds = 6;
+    // After a few seconds the bar shrinks to a round bubble with the percentage, speed and files left; a click opens it.
+    public const int Bubble = 72, OpenSeconds = 6;
     public bool Mini;
     DateTime openUntil, openedAt;
+
+    // The two small lines in the circle. They change every few seconds only, so they are easy to read.
+    public const int NoteSeconds = 5;
+    string noteSpeed = "", noteLeft = "";
+    DateTime noteAt;
+
+    public void Note(long speed, int left, bool moving, DateTime now)
+    {
+        bool was = noteSpeed != "" && noteSpeed != "waiting";
+        if (moving == was && Math.Abs((now - noteAt).TotalSeconds) < NoteSeconds) return;
+        noteAt = now;
+        noteSpeed = !moving ? (left > 0 ? "waiting" : "") : (speed / 1048576.0).ToString("0.0") + " MB/s";
+        noteLeft = left > 0 ? left + " left" : "";
+    }
 
     public void Open()
     {
@@ -208,8 +222,15 @@ class BarForm : Form
         string text = Data.Color == Green ? "✓" : Data.Color == Red ? "✕" : Data.Title.StartsWith("…") ? "…"
             : Data.Fraction >= 0 ? (int)(Data.Fraction * 100) + "%" : "⬇";
         using (Font bold = new Font("Segoe UI", 9f, FontStyle.Bold))
-            TextRenderer.DrawText(g, text, bold, new Rectangle(0, 0, Bubble, Bubble), Color.White,
-                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+        using (Font small = new Font("Segoe UI", 6.75f))
+        {
+            TextFormatFlags middle = TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding;
+            bool notes = Data.Color == Blue && noteSpeed != "";
+            TextRenderer.DrawText(g, text, bold, new Rectangle(0, notes ? 14 : 0, Bubble, notes ? 16 : Bubble), Color.White, middle);
+            if (!notes) return;
+            TextRenderer.DrawText(g, noteSpeed, small, new Rectangle(0, 31, Bubble, 12), Color.FromArgb(120, 190, 245), middle);
+            TextRenderer.DrawText(g, noteLeft, small, new Rectangle(0, 43, Bubble, 12), Color.FromArgb(190, 200, 212), middle);
+        }
     }
 
     protected override void OnMouseDown(MouseEventArgs e)
@@ -531,6 +552,8 @@ class App : ApplicationContext
         }
     }
 
+    long lastSpeed;
+
     void Describe(View v, DateTime now)
     {
         List<Item> active = batch.FindAll(delegate(Item x) { return x.Active; });
@@ -557,6 +580,7 @@ class App : ApplicationContext
         while (samples.Count > 2 && (now - samples.Peek().Key).TotalSeconds > 8) samples.Dequeue();
         double secs = (now - samples.Peek().Key).TotalSeconds;
         long speed = secs > 2 ? (long)Math.Max(0, (moved - samples.Peek().Value) / secs) : 0;
+        lastSpeed = speed;
 
         string verb = ups > 0 && downs > 0 ? "Sending and downloading" : downs > 0 ? "Downloading" : "Sending";
         string what = batch.Count == 1 ? batch[0].Name : Count(batch.Count, "file");
@@ -633,6 +657,7 @@ class App : ApplicationContext
             Describe(form.Data, now);
             if (queued > 1) form.Data.Detail += "   " + (queued - 1) + " queued";
         }
+        form.Note(lastSpeed, Math.Max(queued, batch.FindAll(delegate(Item x) { return x.Active; }).Count), active, now);
         form.Data.Step = ticks;
         form.Place();
         bool shown = !form.Visible;

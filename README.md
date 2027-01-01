@@ -20,7 +20,7 @@ The drive itself is [Tele2Drive](https://github.com/dimzfrantic/Tele2Drive), a f
 - **Whole-folder upload with auto-retry:** right-click a folder → **Send to → Telegram drive (auto-retry)**. Inner folders are kept on `T:` and go into the same channel. Each file is checked against the drive's file list, and sent again if it did not arrive.
 - **Survives lost internet or a dead laptop:** the queue is saved, and sending carries on when you are back and signed in. A cut-off file starts again from 0%.
 - **Does not overwrite:** a different file with the same name gets a number added.
-- **Progress bar:** overall percent, size, speed and files done, for uploads and downloads. After a few seconds it shrinks to a round **%** circle; click it to open it again.
+- **Progress bar:** overall percent, size, speed and files done, for uploads and downloads. After a few seconds it shrinks to a round circle with the percent, speed and files left; click it to open it again.
 - **Move it out of the way:** hold and drag the bar or the circle anywhere. It remembers its place. The **–** button makes it round at once, and it stays round until you click it.
 - **Share folders with one person:** look them up by @username or phone number and tick the folders they may see. They can view and download only. [More below](#share-folders).
 - **Goes easy on Telegram:** steady speed for big files, short pauses, and an automatic slow-down when Telegram asks for one. [The rules](#sending-speed-and-pauses).
@@ -158,7 +158,7 @@ Sending one file:
 
 ![Sending](images/bar-sending.png)
 
-It shrinks to a circle after a few seconds; click the circle to open it (it shows the percent, or a tick when done):
+It shrinks to a circle after a few seconds; click the circle to open it. It shows the percent, the speed and how many files are left. The two small lines change every 5 seconds, so they are easy to read. While it rests it says "waiting", and a tick means done:
 
 ![Circle](images/bubble.png)
 
